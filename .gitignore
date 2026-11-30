@@ -1,0 +1,27 @@
+# Environment files (never commit secrets)
+.env
+.env.*
+!.env.example
+
+# Python virtual environments & caches
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+
+# Local databases, caches & model weights
+*.sqlite3
+*.db
+files/db/
+files/models/
+models/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

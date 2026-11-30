@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Regain Clarity — Digital Wellness &amp; Content Monitor</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- TOP NAVIGATION -->
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none">
+            <rect x="2" y="2" width="20" height="20" rx="6" fill="#0B1325" />
+            <circle cx="12" cy="12" r="5.2" stroke="#A9CDBE" stroke-width="1.6" />
+            <circle cx="12" cy="12" r="2.2" fill="#F2B53A" />
+          </svg>
+        </span>
+        <div>
+          <span class="brand-name">Regain Clarity</span>
+          <span class="brand-sub">Digital Wellness Companion</span>
+        </div>
+      </div>
+
+      <nav class="nav" aria-label="Primary Navigation">
+        <button class="nav-btn active" data-view="overview">Overview</button>
+        <button class="nav-btn" data-view="monitoring">Live Monitoring</button>
+        <button class="nav-btn" data-view="content">Content Check</button>
+        <button class="nav-btn" data-view="mood">Mood Insights</button>
+        <button class="nav-btn" data-view="therapy">Therapy Mode</button>
+      </nav>
+
+      <div class="topbar-right">
+        <span class="status-pill" id="global-monitor-pill">
+          <span class="status-dot" id="global-monitor-dot"></span>
+          <span id="global-monitor-text">Monitoring Stopped</span>
+        </span>
+        <span class="backend-pill" id="backend-health-pill" title="Local backend connection status">
+          Connecting...
+        </span>
+        <button class="btn btn-secondary btn-sm" id="btn-test-toast" title="Send a test Windows desktop notification">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+            <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+          </svg>
+          <span>Test Alert</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-wrap">
+    <!-- BACKEND OFFLINE NOTICE -->
+    <div class="notice-banner hidden" id="offline-banner">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="10" />
+        <line x1="12" y1="8" x2="12" y2="12" />
+        <line x1="12" y1="16" x2="12.01" y2="16" />
+      </svg>
+      <span>The local Regain Clarity backend is currently unreachable on port 8000. Start the backend server to resume live analysis.</span>
+    </div>
+
+    <!-- ================================================================
+         VIEW 1: OVERVIEW (MAIN DASHBOARD)
+         ================================================================ -->
+    <section class="view active" id="view-overview">
+      <div class="hero-strip">
+        <div>
+          <div class="eyebrow">Daily Digital Balance</div>
+          <h1 class="editorial-title">Notice what shapes your attention.</h1>
+          <p class="hero-copy">
+            Regain Clarity quietly checks visible feed content when you turn monitoring on, explains stress-heavy patterns in plain language, and offers calm resets before scrolling wears you down.
+          </p>
+        </div>
+
+        <div class="hero-control-card">
+          <div class="control-row">
+            <div>
+              <div class="control-label">Background Monitoring</div>
+              <div class="control-status" id="ov-monitor-state">Stopped</div>
+            </div>
+            <span class="state-chip" id="ov-wellbeing-chip">Waiting for data</span>
+          </div>
+          <p class="control-hint" id="ov-monitor-hint">
+            Your screen is not being monitored while stopped. Turn monitoring on when you want active protection.
+          </p>
+          <div class="control-actions">
+            <button class="btn btn-primary" id="ov-btn-start">Start Monitoring</button>
+            <button class="btn btn-secondary hidden" id="ov-btn-pause">Pause</button>
+            <button class="btn btn-secondary hidden" id="ov-btn-resume">Resume</button>
+            <button class="btn btn-ghost" id="ov-btn-stop" disabled>Stop</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 4 SUMMARY METRICS (REAL BACKEND DATA ONLY) -->
+      <div class="stats-grid">
+        <article class="card stat-card">
+          <div class="stat-label">Items Analyzed</div>
+          <div class="stat-value mono" id="ov-stat-scanned">0</div>
+          <div class="stat-sub">Posts &amp; screen checks this session</div>
+        </article>
+        <article class="card stat-card">
+          <div class="stat-label">Stress Triggers Found</div>
+          <div class="stat-value mono" id="ov-stat-risks">0</div>
+          <div class="stat-sub">Elevated or manipulative patterns</div>
+        </article>
+        <article class="card stat-card">
+          <div class="stat-label">Monitoring Duration</div>
+          <div class="stat-value mono" id="ov-stat-duration">00:00</div>
+          <div class="stat-sub">Active protection time</div>
+        </article>
+        <article class="card stat-card">
+          <div class="stat-label">Current Wellbeing</div>
+          <div class="stat-value" id="ov-stat-mood">Calm</div>
+          <div class="stat-sub" id="ov-stat-mood-sub">Based on available mood &amp; feed readings</div>
+        </article>
+      </div>
+
+      <!-- TWO-COLUMN OVERVIEW -->
+      <div class="two-col">
+        <!-- Left: Latest Insight & Recommended Action -->
+        <div class="stack">
+          <article class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="section-heading">Latest Insight</h2>
+                <p class="section-sub">Plain-language summary of your most recent check</p>
+              </div>
+              <span class="state-chip" id="ov-latest-risk">No checks yet</span>
+            </div>
+
+            <div id="ov-insight-empty" class="empty-box">
+              Start monitoring or check a post in Content Check to see real insights here.
+            </div>
+            <div id="ov-insight-body" class="hidden">
+              <p class="insight-lead" id="ov-insight-lead"></p>
+              <div id="ov-insight-bars" class="bars-list"></div>
+            </div>
+          </article>
+
+          <article class="card card-celadon" id="ov-recommendation-card">
+            <div class="card-head">
+              <div>
+                <div class="eyebrow">Recommended Action</div>
+                <h2 class="editorial-sub" id="ov-rec-title">A quiet check-in when you need it</h2>
+              </div>
+              <span class="duration-tag" id="ov-rec-duration">2–3 min</span>
+            </div>
+            <p class="rec-body" id="ov-rec-body">
+              Whenever your feed becomes intense or your mood dips, a tailored calming practice will appear here. You can also open Therapy Mode anytime.
+            </p>
+            <div class="card-footer-actions">
+              <button class="btn btn-primary btn-sm" id="ov-btn-therapy">Open Therapy Mode</button>
+              <button class="btn btn-secondary btn-sm" data-jump="content">Check a Post</button>
+            </div>
+          </article>
+        </div>
+
+        <!-- Right: Mood & Risk Charts + Recent Activity -->
+        <div class="stack">
+          <article class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="section-heading">Mood &amp; Content Risk Trend</h2>
+                <p class="section-sub">Observed readings over time</p>
+              </div>
+              <button class="btn btn-ghost btn-sm" data-jump="mood">Full Analytics →</button>
+            </div>
+
+            <div id="ov-chart-empty" class="empty-box">
+              Your trend chart will populate automatically as content and mood readings arrive.
+            </div>
+            <div id="ov-chart-wrap" class="chart-wrap hidden">
+              <canvas id="ov-trend-canvas" width="520" height="170"></canvas>
+              <div class="chart-legend-row">
+                <span><i class="legend-dot celadon"></i> Mood balance</span>
+                <span><i class="legend-dot gold"></i> Content stress</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="section-heading">Recent Monitoring Activity</h2>
+                <p class="section-sub">Real scans recorded by the backend</p>
+              </div>
+              <button class="btn btn-ghost btn-sm" data-jump="monitoring">Manage →</button>
+            </div>
+            <div id="ov-activity-empty" class="empty-box">
+              No activity recorded yet in this session.
+            </div>
+            <ul id="ov-activity-list" class="activity-list hidden"></ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         VIEW 2: LIVE MONITORING
+         ================================================================ -->
+    <section class="view" id="view-monitoring">
+      <div class="page-head">
+        <div>
+          <div class="eyebrow">Real-Time Protection</div>
+          <h1 class="editorial-title">Live Screen &amp; Feed Monitoring</h1>
+          <p class="hero-copy">
+            Explicitly control when Regain Clarity reads visible screen text. Stopping monitoring halts scanning, analysis, and alerts immediately.
+          </p>
+        </div>
+      </div>
+
+      <div class="two-col">
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="section-heading">Monitoring Controls</h2>
+              <p class="section-sub" id="mon-engine-info">OCR engine: checking...</p>
+            </div>
+            <span class="state-chip" id="mon-status-chip">Stopped</span>
+          </div>
+
+          <div class="stats-grid compact">
+            <div class="mini-stat">
+              <span class="stat-label">Active Duration</span>
+              <span class="stat-value mono" id="mon-duration">00:00</span>
+            </div>
+            <div class="mini-stat">
+              <span class="stat-label">Items Analyzed</span>
+              <span class="stat-value mono" id="mon-scanned">0</span>
+            </div>
+            <div class="mini-stat">
+              <span class="stat-label">Risk Detections</span>
+              <span class="stat-value mono" id="mon-risks">0</span>
+            </div>
+            <div class="mini-stat">
+              <span class="stat-label">Interventions</span>
+              <span class="stat-value mono" id="mon-interventions">0</span>
+            </div>
+          </div>
+
+          <div class="field-row">
+            <label for="mon-interval-select" class="field-label">Check interval while active</label>
+            <select id="mon-interval-select" class="select-input">
+              <option value="5">Every 5 seconds</option>
+              <option value="8" selected>Every 8 seconds</option>
+              <option value="15">Every 15 seconds</option>
+              <option value="30">Every 30 seconds</option>
+            </select>
+          </div>
+
+          <div class="control-actions wrap">
+            <button class="btn btn-primary" id="mon-btn-start">Start Monitoring</button>
+            <button class="btn btn-secondary" id="mon-btn-pause" disabled>Pause</button>
+            <button class="btn btn-secondary" id="mon-btn-stop" disabled>Stop Immediately</button>
+            <button class="btn btn-ghost" id="mon-btn-scan-once">Scan Screen Once</button>
+          </div>
+
+          <p class="privacy-caption">
+            Privacy guarantee: While paused or stopped, no screen frames are captured or analyzed. Desktop notifications trigger only when monitoring is active and concerning patterns appear.
+          </p>
+        </article>
+
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="section-heading">Latest Screen Check &amp; Alerts</h2>
+              <p class="section-sub">Most recent visible text analysis &amp; desktop notifications</p>
+            </div>
+            <span class="state-chip" id="mon-latest-risk">Waiting</span>
+          </div>
+
+          <div id="mon-screen-empty" class="empty-box">
+            No screen scan has run yet. Click "Start Monitoring" or "Scan Screen Once".
+          </div>
+
+          <div id="mon-screen-result" class="hidden">
+            <p class="insight-lead" id="mon-screen-summary"></p>
+            <details class="advanced-details">
+              <summary>View extracted screen text (advanced)</summary>
+              <pre id="mon-screen-raw" class="raw-pre"></pre>
+            </details>
+          </div>
+
+          <div class="divider"></div>
+          <h3 class="sub-heading">Desktop Notifications Sent</h3>
+          <div id="mon-notif-empty" class="empty-box sm">
+            No desktop alerts sent yet in this session.
+          </div>
+          <ul id="mon-notif-list" class="activity-list hidden"></ul>
+        </article>
+      </div>
+
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <h2 class="section-heading">Monitoring History</h2>
+            <p class="section-sub">Chronological log of analyzed content during this session</p>
+          </div>
+        </div>
+        <div id="mon-history-empty" class="empty-box">
+          Your monitoring history will appear here once content is analyzed.
+        </div>
+        <ul id="mon-history-list" class="activity-list hidden"></ul>
+      </article>
+    </section>
+
+    <!-- ================================================================
+         VIEW 3: CONTENT INTELLIGENCE
+         ================================================================ -->
+    <section class="view" id="view-content">
+      <div class="page-head">
+        <div>
+          <div class="eyebrow">Content Intelligence</div>
+          <h1 class="editorial-title">Understand why a post feels draining.</h1>
+          <p class="hero-copy">
+            Paste any social caption, video script, or headline below. Regain Clarity evaluates stress signals and explains what was detected in plain language.
+          </p>
+        </div>
+      </div>
+
+      <div class="two-col">
+        <article class="card">
+          <div class="card-head">
+            <h2 class="section-heading">Check a Post or Caption</h2>
+            <button class="btn btn-ghost btn-sm" id="btn-clear-content">Clear</button>
+          </div>
+
+          <div class="field-row column">
+            <label for="content-preset" class="field-label">Try a sample scenario (optional)</label>
+            <select id="content-preset" class="select-input full">
+              <option value="">Choose a sample or paste your own below...</option>
+              <option value="calm">Calm morning reflection</option>
+              <option value="rage">Sensational outrage-bait post</option>
+              <option value="doom">Fear-heavy crisis headline</option>
+              <option value="misinfo">Unverified health claim</option>
+            </select>
+          </div>
+
+          <div class="field-row column">
+            <label for="content-input" class="field-label">Post text</label>
+            <textarea id="content-input" class="textarea-input" rows="6" placeholder="Paste a social media caption, Reel transcript, or headline..."></textarea>
+            <div class="char-row">
+              <span id="content-char-count">0 characters</span>
+            </div>
+          </div>
+
+          <div class="control-actions">
+            <button class="btn btn-primary" id="btn-analyze-post">Analyze Content</button>
+          </div>
+        </article>
+
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="section-heading">Plain-Language Explanation</h2>
+              <p class="section-sub">What was detected, why it matters, and what helps</p>
+            </div>
+            <span class="state-chip" id="content-risk-badge">Ready</span>
+          </div>
+
+          <div id="content-result-empty" class="empty-box">
+            Paste a post on the left and click "Analyze Content" to see your breakdown.
+          </div>
+
+          <div id="content-result-body" class="hidden">
+            <div class="explanation-summary" id="content-summary-box">
+              <h3 class="editorial-sub" id="content-headline"></h3>
+              <p id="content-meaning"></p>
+            </div>
+
+            <div id="content-signal-cards" class="signal-explain-list"></div>
+
+            <div class="card-celadon-inline hidden" id="content-iv-box">
+              <div class="eyebrow">Suggested Step</div>
+              <h4 class="editorial-sub sm" id="content-iv-title"></h4>
+              <p id="content-iv-why"></p>
+              <button class="btn btn-primary btn-sm" id="btn-content-go-therapy">Try Guided Reset</button>
+            </div>
+
+            <details class="advanced-details">
+              <summary>Show technical scores (advanced)</summary>
+              <div id="content-raw-scores" class="raw-scores-grid"></div>
+            </details>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         VIEW 4: MOOD INSIGHTS & ANALYTICS
+         ================================================================ -->
+    <section class="view" id="view-mood">
+      <div class="page-head">
+        <div>
+          <div class="eyebrow">Emotional Balance</div>
+          <h1 class="editorial-title">Mood Insights &amp; Weekly Reflection</h1>
+          <p class="hero-copy">
+            Tracks gentle shifts over time from your content balance and optional camera check-ins—never claiming certainty, always grounded in your actual readings.
+          </p>
+        </div>
+        <button class="btn btn-secondary" id="btn-reset-baseline">Reset Mood Baseline</button>
+      </div>
+
+      <div class="stats-grid">
+        <article class="card stat-card">
+          <div class="stat-label">Current Mood Balance</div>
+          <div class="stat-value mono" id="mood-val-compound">0.00</div>
+          <div class="stat-sub" id="mood-val-trend">Trend: Stable</div>
+        </article>
+        <article class="card stat-card">
+          <div class="stat-label">Dominant Expression</div>
+          <div class="stat-value capitalize" id="mood-val-emotion">Neutral</div>
+          <div class="stat-sub">Camera check-in (when available)</div>
+        </article>
+        <article class="card stat-card">
+          <div class="stat-label">Mood Drop vs Baseline</div>
+          <div class="stat-value mono" id="mood-val-drop">0%</div>
+          <div class="stat-sub" id="mood-val-baseline">Baseline calibrating</div>
+        </article>
+        <article class="card stat-card">
+          <div class="stat-label">Stress Pattern Guard</div>
+          <div class="stat-value" id="mood-val-spiral">Steady</div>
+          <div class="stat-sub" id="mood-val-samples">0 readings in window</div>
+        </article>
+      </div>
+
+      <div class="two-col">
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="section-heading">Mood History</h2>
+              <p class="section-sub">Rolling emotional balance (-1.0 to +1.0)</p>
+            </div>
+          </div>
+          <div id="mood-chart-empty" class="empty-box">
+            Mood history will populate as readings are collected.
+          </div>
+          <div id="mood-chart-wrap" class="chart-wrap hidden">
+            <canvas id="mood-history-canvas" width="520" height="190"></canvas>
+          </div>
+        </article>
+
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="section-heading">Detected Pattern Frequency</h2>
+              <p class="section-sub">Categories observed across analyzed items</p>
+            </div>
+          </div>
+          <div id="patterns-chart-empty" class="empty-box">
+            No stressful content patterns have been flagged yet.
+          </div>
+          <div id="patterns-chart-bars" class="bars-list hidden"></div>
+        </article>
+      </div>
+
+      <article class="card card-ivory-highlight">
+        <div class="card-head">
+          <div>
+            <div class="eyebrow">Weekly Reflection</div>
+            <h2 class="editorial-sub">Personal Wellness Summary</h2>
+          </div>
+          <button class="btn btn-primary btn-sm" id="btn-generate-weekly">Generate Summary</button>
+        </div>
+        <div id="weekly-empty" class="empty-box sm">
+          Click "Generate Summary" to synthesize your recorded readings into a gentle weekly overview.
+        </div>
+        <div id="weekly-body" class="hidden">
+          <div class="weekly-metrics">
+            <span>Average: <strong class="mono" id="wk-avg">—</strong></span>
+            <span>Peak: <strong class="mono" id="wk-best">—</strong></span>
+            <span>Lowest: <strong class="mono" id="wk-worst">—</strong></span>
+          </div>
+          <p class="weekly-summary-text" id="wk-summary"></p>
+        </div>
+      </article>
+    </section>
+
+    <!-- ================================================================
+         VIEW 5: THERAPY MODE
+         ================================================================ -->
+    <section class="view" id="view-therapy">
+      <div class="therapy-hero card-celadon">
+        <div class="eyebrow">Therapy Mode</div>
+        <h1 class="editorial-title">Slow down. Breathe. Return to yourself.</h1>
+        <p class="hero-copy">
+          A quiet space designed to help you step away from reactive feeds. Choose a guided practice below or request a personalized reset from your wellness library.
+        </p>
+        <div class="control-actions">
+          <button class="btn btn-primary" id="btn-start-therapy">Get Personalized Reset</button>
+          <button class="btn btn-secondary" id="btn-send-reminder">Send Gentle Break Reminder</button>
+        </div>
+      </div>
+
+      <div class="two-col">
+        <!-- Guided Breathing -->
+        <article class="card card-celadon">
+          <div class="card-head">
+            <div>
+              <h2 class="editorial-sub">4-4-4 Calm Breathing</h2>
+              <p class="section-sub">Steady rhythmic breathing to settle nervous energy</p>
+            </div>
+          </div>
+          <div class="breathe-stage">
+            <div class="breathe-orb" id="th-breathe-orb">
+              <span class="breathe-phase" id="th-breathe-phase">Ready</span>
+              <span class="breathe-secs mono" id="th-breathe-secs">4s</span>
+            </div>
+          </div>
+          <div class="control-actions center">
+            <button class="btn btn-primary" id="btn-th-breathe">Start Breathing</button>
+          </div>
+        </article>
+
+        <!-- Personalized CBT Recommendation -->
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <div class="eyebrow">Recommended Practice</div>
+              <h2 class="editorial-sub" id="th-cbt-title">Personalized Session</h2>
+            </div>
+            <span class="duration-tag" id="th-cbt-duration">3–5 min</span>
+          </div>
+          <div id="th-cbt-empty" class="empty-box">
+            Click "Get Personalized Reset" above to retrieve a calming practice matched to your current state.
+          </div>
+          <div id="th-cbt-body" class="hidden">
+            <p class="insight-lead" id="th-cbt-headline"></p>
+            <ol class="cbt-steps-list" id="th-cbt-steps"></ol>
+            <p class="cbt-why" id="th-cbt-why"></p>
+          </div>
+        </article>
+      </div>
+
+      <!-- Curated Calm Practices Grid -->
+      <div class="practices-grid">
+        <article class="card practice-card" data-practice="grounding">
+          <h3 class="editorial-sub sm">Grounding Exercise</h3>
+          <p>Name 5 things you see, 4 you can touch, 3 you hear. Anchors attention in the room.</p>
+          <span class="duration-tag">2 min</span>
+        </article>
+        <article class="card practice-card" data-practice="reframing">
+          <h3 class="editorial-sub sm">Thought Reframing</h3>
+          <p>Separate urgent headlines from what is actually happening in your day right now.</p>
+          <span class="duration-tag">3 min</span>
+        </article>
+        <article class="card practice-card" data-practice="digital-pause">
+          <h3 class="editorial-sub sm">Digital Pause</h3>
+          <p>Step back from infinite scroll for 5 minutes. Let your eyes rest on a distant point.</p>
+          <span class="duration-tag">5 min</span>
+        </article>
+        <article class="card practice-card" data-practice="anger-reset">
+          <h3 class="editorial-sub sm">Anger Reset</h3>
+          <p>Release jaw and shoulder tension after seeing provocative or outrage-driven posts.</p>
+          <span class="duration-tag">2 min</span>
+        </article>
+        <article class="card practice-card" data-practice="misinfo-check">
+          <h3 class="editorial-sub sm">Misinformation Check</h3>
+          <p>Pause before reacting: ask who benefits from urgency and whether a primary source exists.</p>
+          <span class="duration-tag">1 min</span>
+        </article>
+        <article class="card practice-card" data-practice="mood-recovery">
+          <h3 class="editorial-sub sm">Mood Recovery Break</h3>
+          <p>Drink a glass of water, stretch gently, and switch to something restorative.</p>
+          <span class="duration-tag">4 min</span>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <!-- NON-INTRUSIVE TOAST CONTAINER -->
+  <div class="toast-stack" id="toast-stack"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

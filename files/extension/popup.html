@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Regain Clarity</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="app">
+    <!-- HEADER -->
+    <header class="header">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+            <rect x="2" y="2" width="20" height="20" rx="6" fill="#0B1325" />
+            <circle cx="12" cy="12" r="5.2" stroke="#A9CDBE" stroke-width="1.6" />
+            <circle cx="12" cy="12" r="2.2" fill="#F2B53A" />
+          </svg>
+        </span>
+        <div class="brand-copy">
+          <span class="brand-name">Regain Clarity</span>
+          <span class="status-pill" id="header-status-pill">
+            <span class="status-dot" id="header-status-dot"></span>
+            <span id="header-status-text">Monitoring Paused</span>
+          </span>
+        </div>
+      </div>
+
+      <button class="icon-btn" id="btn-settings" title="Settings & Privacy" aria-label="Settings & Privacy">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3" />
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+        </svg>
+      </button>
+    </header>
+
+    <!-- NAVIGATION TABS -->
+    <nav class="tabs" aria-label="Extension views">
+      <button class="tab-btn active" data-view="overview">Overview</button>
+      <button class="tab-btn" data-view="insights">Insights</button>
+      <button class="tab-btn" data-view="reset">Reset</button>
+    </nav>
+
+    <!-- BACKEND OFFLINE NOTICE (SHOWN ONLY WHEN UNREACHABLE) -->
+    <div class="banner-offline hidden" id="backend-offline-banner">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="10" />
+        <line x1="12" y1="8" x2="12" y2="12" />
+        <line x1="12" y1="16" x2="12.01" y2="16" />
+      </svg>
+      <span>Local wellness service is offline. Start the backend on port 8000 to analyze content.</span>
+    </div>
+
+    <!-- VIEW 1: OVERVIEW (MAIN POPUP) -->
+    <main class="view active" id="view-overview">
+      <!-- Monitoring Control Card -->
+      <section class="card">
+        <div class="card-top">
+          <div>
+            <div class="card-eyebrow">Content Monitoring</div>
+            <h1 class="editorial-heading" id="monitor-heading">Monitoring Paused</h1>
+          </div>
+          <label class="toggle-switch" title="Turn monitoring on or off">
+            <input type="checkbox" id="monitor-toggle" />
+            <span class="toggle-slider"></span>
+          </label>
+        </div>
+
+        <p class="monitor-desc" id="monitor-description">
+          Your screen is not being monitored while monitoring is paused. Monitoring only works while you have enabled it.
+        </p>
+
+        <div class="meta-grid">
+          <div class="meta-cell">
+            <span class="meta-label">Current site</span>
+            <span class="meta-value" id="meta-domain">—</span>
+          </div>
+          <div class="meta-cell">
+            <span class="meta-label">Duration</span>
+            <span class="meta-value mono" id="meta-duration">00:00</span>
+          </div>
+          <div class="meta-cell">
+            <span class="meta-label">Items checked</span>
+            <span class="meta-value mono" id="meta-count">0</span>
+          </div>
+          <div class="meta-cell">
+            <span class="meta-label">Content state</span>
+            <span class="state-badge" id="meta-state">Waiting</span>
+          </div>
+        </div>
+
+        <div class="card-actions">
+          <button class="btn btn-primary" id="btn-check-now" disabled>
+            Check This Page
+          </button>
+          <button class="btn btn-secondary" id="btn-stop-now" title="Stop monitoring immediately">
+            Stop
+          </button>
+        </div>
+      </section>
+
+      <!-- Smart Intervention Card (Shown only when backend threshold triggers) -->
+      <section class="card card-intervention hidden" id="intervention-card">
+        <div class="intervention-kicker">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z" />
+            <path d="M8 14s1.5 2 4 2 4-2 4-2" />
+            <line x1="9" y1="9" x2="9.01" y2="9" />
+            <line x1="15" y1="9" x2="15.01" y2="9" />
+          </svg>
+          <span>Gentle Check-In</span>
+        </div>
+        <h2 class="editorial-heading" id="iv-title">A moment to reset</h2>
+        <p class="iv-body" id="iv-body">
+          Your feed has included several stress-heavy posts recently. You don't need to keep scrolling right now.
+        </p>
+        <div class="iv-actions">
+          <button class="btn btn-primary btn-sm" id="btn-iv-pause">Take a short pause</button>
+          <button class="btn btn-celadon btn-sm" id="btn-iv-breathe">Breathing exercise</button>
+          <button class="btn btn-ghost btn-sm" id="btn-iv-dismiss">Continue browsing</button>
+        </div>
+      </section>
+
+      <!-- Recent Algorithm Insight Card -->
+      <section class="card">
+        <div class="section-header">
+          <div class="section-title-wrap">
+            <h2 class="section-title">Recent Insight</h2>
+            <span class="info-tip" title="Shows why recent content was flagged in plain language. Never stores raw page text.">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="10" />
+                <line x1="12" y1="16" x2="12" y2="12" />
+                <line x1="12" y1="8" x2="12.01" y2="8" />
+              </svg>
+            </span>
+          </div>
+          <span class="risk-pill" id="insight-risk-pill">No data</span>
+        </div>
+
+        <div id="insight-empty" class="empty-state">
+          Your insights will appear here as you browse.
+        </div>
+
+        <div id="insight-signals" class="signals-list hidden"></div>
+
+        <p class="insight-why hidden" id="insight-why"></p>
+      </section>
+    </main>
+
+    <!-- VIEW 2: EXPANDED INSIGHTS -->
+    <main class="view" id="view-insights">
+      <section class="card">
+        <div class="section-header">
+          <div>
+            <h2 class="editorial-heading sm">Session Insights</h2>
+            <p class="sub-caption">Real patterns observed during active monitoring</p>
+          </div>
+          <select id="insights-range" class="select-compact" aria-label="Time range">
+            <option value="session">This session</option>
+            <option value="recent">Last 12 items</option>
+          </select>
+        </div>
+
+        <div id="graphs-empty" class="empty-state">
+          Your insights will appear here as you browse.
+        </div>
+
+        <div id="graphs-content" class="hidden">
+          <!-- Content Risk Trend -->
+          <div class="graph-block">
+            <div class="graph-header">
+              <span class="graph-title">Content risk trend</span>
+              <span class="graph-legend"><span class="dot-gold"></span> Stress level</span>
+            </div>
+            <div class="canvas-wrap">
+              <canvas id="chart-risk" width="324" height="104"></canvas>
+              <div class="chart-tooltip hidden" id="tooltip-risk"></div>
+            </div>
+          </div>
+
+          <!-- Mood Trend -->
+          <div class="graph-block" id="mood-graph-block">
+            <div class="graph-header">
+              <span class="graph-title">Your mood trend</span>
+              <span class="graph-legend"><span class="dot-celadon"></span> Mood balance</span>
+            </div>
+            <div class="canvas-wrap">
+              <canvas id="chart-mood" width="324" height="96"></canvas>
+              <div class="chart-tooltip hidden" id="tooltip-mood"></div>
+            </div>
+          </div>
+
+          <!-- Content Categories Detected -->
+          <div class="graph-block">
+            <div class="graph-header">
+              <span class="graph-title">Patterns detected</span>
+              <span class="graph-sub" id="categories-total">0 flagged</span>
+            </div>
+            <div id="categories-bars" class="categories-list"></div>
+          </div>
+        </div>
+
+        <div class="insights-footer">
+          <span class="footer-stat"><strong id="ins-duration">00:00</strong> active</span>
+          <span class="footer-sep">·</span>
+          <span class="footer-stat"><strong id="ins-count">0</strong> checked</span>
+          <a href="http://localhost:3000" target="_blank" rel="noopener" class="link-dashboard">Full dashboard ↗</a>
+        </div>
+      </section>
+    </main>
+
+    <!-- VIEW 3: INTERVENTION / RESET -->
+    <main class="view" id="view-reset">
+      <section class="card card-celadon">
+        <div class="card-eyebrow">Guided Reset</div>
+        <h2 class="editorial-heading">A moment to reset</h2>
+        <p class="monitor-desc" id="reset-technique-desc">
+          Slow your breathing for a minute to step out of fast-scrolling stress.
+        </p>
+
+        <!-- Calm Breathing Circle -->
+        <div class="breathe-stage">
+          <div class="breathe-circle" id="breathe-circle">
+            <span class="breathe-phase" id="breathe-phase">Ready</span>
+            <span class="breathe-count" id="breathe-count">4s</span>
+          </div>
+        </div>
+
+        <div class="card-actions">
+          <button class="btn btn-primary" id="btn-breathe-toggle">Start Breathing</button>
+          <button class="btn btn-secondary" id="btn-fetch-cbt">Get Suggestion</button>
+        </div>
+
+        <!-- CBT Technique from Backend -->
+        <div class="cbt-box hidden" id="cbt-box">
+          <div class="cbt-title" id="cbt-title"></div>
+          <ol class="cbt-steps" id="cbt-steps"></ol>
+        </div>
+      </section>
+    </main>
+
+    <!-- VIEW 4: SETTINGS & PRIVACY -->
+    <main class="view" id="view-settings">
+      <section class="card">
+        <div class="section-header">
+          <h2 class="editorial-heading sm">Privacy &amp; Controls</h2>
+          <button class="btn btn-ghost btn-sm" id="btn-close-settings">Done</button>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="setting-api-base">Backend API address</label>
+          <input type="url" id="setting-api-base" class="input-field" placeholder="http://localhost:8000/api" />
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="setting-interval">Check frequency while active</label>
+          <select id="setting-interval" class="input-field">
+            <option value="8">Every 8 seconds</option>
+            <option value="10">Every 10 seconds</option>
+            <option value="15">Every 15 seconds</option>
+            <option value="30">Every 30 seconds</option>
+          </select>
+        </div>
+
+        <div class="privacy-note">
+          <strong>How your privacy is protected</strong>
+          <p>
+            Monitoring only runs when you turn it on. While paused or stopped, nothing is read from your tabs. Visible text is sent only to your local Regain Clarity backend for analysis and is not stored in extension history.
+          </p>
+        </div>
+
+        <div class="settings-actions">
+          <button class="btn btn-primary btn-sm" id="btn-save-settings">Save Settings</button>
+          <button class="btn btn-secondary btn-sm" id="btn-clear-history">Clear Insights</button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

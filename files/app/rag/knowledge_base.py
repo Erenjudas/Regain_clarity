@@ -1,0 +1,152 @@
+"""
+app/rag/knowledge_base.py
+Builds and queries the ChromaDB vector store.
+Uses sentence-transformers/all-MiniLM-L6-v2 — tiny (80 MB), runs fine on GPU.
+"""
+
+import chromadb
+from chromadb.utils import embedding_functions
+from pathlib import Path
+from config import DB_DIR, DATA_DIR, EMBEDDING_MODEL, CHROMA_COLLECTION_CBT, RAG_TOP_K, DEVICE
+
+# ── Embedding function (auto-selects CUDA or CPU via config.DEVICE) ──────────
+_ef = embedding_functions.SentenceTransformerEmbeddingFunction(
+    model_name=EMBEDDING_MODEL,
+    device=DEVICE,
+)
+
+# ── ChromaDB client (persistent — survives restarts) ──────────────────────────
+_client = chromadb.PersistentClient(path=str(DB_DIR))
+
+
+class KnowledgeBase:
+    """
+    Generic RAG wrapper around a ChromaDB collection.
+    """
+
+    def __init__(self, collection_name: str):
+        self.collection = _client.get_or_create_collection(
+            name=collection_name,
+            embedding_function=_ef,
+            metadata={"hnsw:space": "cosine"},
+        )
+
+    def load_text_file(self, filepath: Path, chunk_size: int = 300):
+        """
+        Parses a structured text file into chunks and upserts into ChromaDB.
+        Only re-indexes if collection is empty.
+        """
+        if self.collection.count() > 0:
+            print(f"[KB:{self.collection.name}] Already indexed — skipping.")
+            return
+
+        if not filepath.exists():
+            print(f"[KB:{self.collection.name}] File not found: {filepath}")
+            return
+
+        text = filepath.read_text(encoding="utf-8")
+        chunks = self._chunk(text, chunk_size)
+
+        if not chunks:
+            print(f"[KB:{self.collection.name}] No valid chunks found in {filepath.name}")
+            return
+
+        self.collection.upsert(
+            documents=chunks,
+            ids=[f"chunk_{i}" for i in range(len(chunks))],
+        )
+
+        print(f"[KB:{self.collection.name}] Indexed {len(chunks)} chunks from {filepath.name}")
+
+    def query(self, query_text: str, n_results: int = RAG_TOP_K) -> list[str]:
+        """
+        Returns top-k most relevant text chunks.
+
+        Important fix:
+        If the collection is empty, return [] instead of asking ChromaDB for
+        zero results. ChromaDB raises:
+        TypeError: Number of requested results 0, cannot be negative, or zero.
+        """
+        count = self.collection.count()
+
+        if count <= 0:
+            print(f"[KB:{self.collection.name}] Empty collection — using fallback intervention.")
+            return []
+
+        safe_n = max(1, min(n_results, count))
+
+        results = self.collection.query(
+            query_texts=[query_text],
+            n_results=safe_n,
+        )
+
+        return results["documents"][0] if results.get("documents") else []
+
+    def add_documents(self, docs: list[str], ids: list[str] = None):
+        if not docs:
+            return
+
+        if ids is None:
+            start = self.collection.count()
+            ids = [f"doc_{start + i}" for i in range(len(docs))]
+
+        self.collection.upsert(documents=docs, ids=ids)
+
+    # ── Internal ──────────────────────────────────────────────────────────────
+
+    def _chunk(self, text: str, chunk_size: int) -> list[str]:
+        """Split by TECHNIQUE blocks first, then by size."""
+        blocks = text.split("\n\nTECHNIQUE:")
+        chunks = []
+
+        for i, block in enumerate(blocks):
+            block = block.strip()
+
+            if not block:
+                continue
+
+            if i > 0:
+                block = "TECHNIQUE: " + block
+
+            if len(block) <= chunk_size:
+                chunks.append(block)
+            else:
+                words = block.split()
+                current = []
+
+                for w in words:
+                    current.append(w)
+
+                    if len(" ".join(current)) >= chunk_size:
+                        chunks.append(" ".join(current))
+                        current = []
+
+                if current:
+                    chunks.append(" ".join(current))
+
+        return [c for c in chunks if len(c.strip()) > 20]
+
+
+# ── Pre-built instances ───────────────────────────────────────────────────────
+cbt_kb = KnowledgeBase(CHROMA_COLLECTION_CBT)
+
+
+def initialize_knowledge_bases():
+    """Call once at app startup."""
+    cbt_path = DATA_DIR / "cbt_techniques.txt"
+
+    if cbt_path.exists():
+        cbt_kb.load_text_file(cbt_path)
+    else:
+        print(f"[KB] Warning: {cbt_path} not found")
+
+    print("[KB] Knowledge bases ready ✓")
+
+
+# ── Standalone test ───────────────────────────────────────────────────────────
+if __name__ == "__main__":
+    initialize_knowledge_bases()
+    results = cbt_kb.query("I feel anxious and can't stop scrolling bad news")
+
+    for i, r in enumerate(results):
+        print(f"\n── Result {i + 1} ──\n{r[:200]}")
