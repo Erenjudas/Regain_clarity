@@ -10,12 +10,16 @@ content is detected.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import os
+import platform
 import shutil
+import subprocess
+import tempfile
 import threading
 import time
-from collections import deque
+from collections import Counter, deque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -33,6 +37,78 @@ try:
 except Exception:
     RapidOCR = None
     _RAPID_OCR_AVAILABLE = False
+
+_WINDOWS_OCR_AVAILABLE = platform.system() == "Windows"
+
+
+def _run_windows_ocr(image: Image.Image) -> str:
+    """
+    Uses Windows 10/11 built-in WinRT OCR (Windows.Media.Ocr) via PowerShell
+    EncodedCommand so OCR works out of the box without Tesseract or RapidOCR.
+    """
+    tmp_path = None
+    try:
+        max_w = 1600
+        if image.width > max_w:
+            ratio = max_w / image.width
+            image = image.resize(
+                (max_w, int(image.height * ratio)),
+                Image.Resampling.BILINEAR,
+            )
+
+        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tf:
+            tmp_path = tf.name
+        image.save(tmp_path, format="PNG")
+
+        escaped_path = tmp_path.replace("'", "''")
+        ps_script = f"""
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+[Windows.Storage.StorageFile, Windows.Storage, ContentType=WindowsRuntime] | Out-Null
+[Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics.Imaging, ContentType=WindowsRuntime] | Out-Null
+[Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime] | Out-Null
+$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {{
+    $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
+}})[0]
+function Await($op, $type) {{
+    $m = $asTaskGeneric.MakeGenericMethod($type)
+    $t = $m.Invoke($null, @($op))
+    $t.Wait()
+    return $t.Result
+}}
+$file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync('{escaped_path}')) ([Windows.Storage.StorageFile])
+$stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+$decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+$bitmap = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+$engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+if ($null -eq $engine) {{
+    $lang = [Windows.Globalization.Language]::new('en-US')
+    $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($lang)
+}}
+if ($null -ne $engine) {{
+    $res = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
+    Write-Output $res.Text
+}}
+$stream.Dispose()
+"""
+        encoded = base64.b64encode(ps_script.encode("utf-16le")).decode("ascii")
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+            capture_output=True,
+            text=True,
+            timeout=12,
+        )
+        if proc.returncode != 0:
+            err = (proc.stderr or "").strip()
+            return f"OCR_ERROR: Windows OCR failed ({err[:160]})"
+        return proc.stdout or ""
+    except Exception as exc:
+        return f"OCR_ERROR: {exc}"
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
 
 
 def _find_tesseract_exe() -> Optional[str]:
@@ -112,6 +188,14 @@ class ScreenMonitor:
         self._last_scan_ts: Optional[float] = None
         self._recent_scans: deque[dict] = deque(maxlen=15)
 
+        # Keyword & Algorithm Evaluation state
+        self._keyword_counts: Counter = Counter()
+        self._keyword_categories: dict[str, str] = {}
+        self._topic_counts: Counter = Counter()
+        self._flag_counts: Counter = Counter()
+        self._harm_history: deque[float] = deque(maxlen=40)
+        self._sentiment_history: deque[float] = deque(maxlen=40)
+
     # ── OCR Engine ────────────────────────────────────────────────────────────
 
     def get_ocr_engine(self) -> str:
@@ -119,37 +203,56 @@ class ScreenMonitor:
             return "tesseract"
         if _RAPID_OCR_AVAILABLE:
             return "rapidocr"
+        if _WINDOWS_OCR_AVAILABLE:
+            return "windows-ocr"
         return "unavailable"
 
     def capture_screen_text(self) -> str:
         """Captures the primary monitor and extracts visible text using OCR."""
         try:
-            with mss.mss() as sct:
-                monitor = sct.monitors[1]
-                screenshot = sct.grab(monitor)
-                image = Image.frombytes("RGB", screenshot.size, screenshot.rgb)
+            image = None
+            try:
+                with mss.mss() as sct:
+                    monitor = sct.monitors[1]
+                    screenshot = sct.grab(monitor)
+                    image = Image.frombytes("RGB", screenshot.size, screenshot.rgb)
+            except Exception as mss_err:
+                try:
+                    from PIL import ImageGrab
+                    image = ImageGrab.grab()
+                except Exception:
+                    err_s = str(mss_err)
+                    if "BitBlt" in err_s or "grab" in err_s.lower():
+                        return "OCR_ERROR: Screen capture unavailable while desktop is locked or in a non-interactive session."
+                    return f"OCR_ERROR: {mss_err}"
 
-                if TESSERACT_EXE:
-                    text = pytesseract.image_to_string(image, config="--psm 6")
-                    return self._clean_text(text)
+            if TESSERACT_EXE:
+                text = pytesseract.image_to_string(image, config="--psm 6")
+                return self._clean_text(text)
 
-                ocr = _get_rapid_ocr()
-                if ocr is not None:
-                    # Downscale slightly if huge for faster CPU OCR while preserving readability
-                    max_w = 1440
-                    if image.width > max_w:
-                        ratio = max_w / image.width
-                        image = image.resize(
-                            (max_w, int(image.height * ratio)),
-                            Image.Resampling.BILINEAR,
-                        )
-                    result, _ = ocr(np.array(image))
-                    if not result:
-                        return ""
-                    lines = [item[1] for item in result if len(item) >= 2 and item[1]]
-                    return self._clean_text("\n".join(lines))
+            ocr = _get_rapid_ocr()
+            if ocr is not None:
+                # Downscale slightly if huge for faster CPU OCR while preserving readability
+                max_w = 1440
+                if image.width > max_w:
+                    ratio = max_w / image.width
+                    image = image.resize(
+                        (max_w, int(image.height * ratio)),
+                        Image.Resampling.BILINEAR,
+                    )
+                result, _ = ocr(np.array(image))
+                if not result:
+                    return ""
+                lines = [item[1] for item in result if len(item) >= 2 and item[1]]
+                return self._clean_text("\n".join(lines))
 
-                return "OCR_ERROR: No OCR engine available (install Tesseract-OCR or rapidocr-onnxruntime)."
+            if _WINDOWS_OCR_AVAILABLE:
+                text = _run_windows_ocr(image)
+                if text.startswith("OCR_ERROR:"):
+                    return text
+                return self._clean_text(text)
+
+            return "OCR_ERROR: No OCR engine available (install Tesseract-OCR or rapidocr-onnxruntime)."
         except Exception as e:
             return f"OCR_ERROR: {e}"
 
@@ -306,13 +409,35 @@ class ScreenMonitor:
                     self._mood_changes += 1
                 self._last_mood_score = mood_score
 
+            # Accumulate extracted keywords, topics, sentiment & harm for algorithm evaluation
+            self._harm_history.append(harm)
+            self._sentiment_history.append(float(analysis.get("sentiment_score", 0.0)))
+            topic = str(analysis.get("topic") or "General Social Feed")
+            self._topic_counts[topic] += 1
+            for f in flags:
+                self._flag_counts[f] += 1
+            for kw in analysis.get("keywords", []) or []:
+                if isinstance(kw, dict):
+                    word = str(kw.get("word", "")).strip()
+                    cat = str(kw.get("category", "neutral"))
+                else:
+                    word = str(kw).strip()
+                    cat = "neutral"
+                if word:
+                    self._keyword_counts[word] += 1
+                    if cat != "neutral" or word not in self._keyword_categories:
+                        self._keyword_categories[word] = cat
+
             clean_snip = " ".join((snippet or "").split())[:140]
             self._recent_scans.appendleft({
                 "ts": round(self._last_scan_ts, 1),
                 "source": source,
                 "snippet": clean_snip or "Screen frame analyzed",
                 "harm_score": round(harm, 3),
+                "sentiment_score": round(float(analysis.get("sentiment_score", 0.0)), 3),
                 "flags": flags,
+                "keywords": analysis.get("top_keywords", [])[:6],
+                "topic": topic,
                 "risk_level": risk_level,
                 "mood_score": round(mood_score, 3) if mood_score is not None else None,
                 "emotion": emotion,
@@ -322,6 +447,111 @@ class ScreenMonitor:
     def get_monitoring_status(self) -> dict:
         with self._lock:
             return self._status_snapshot_locked()
+
+    def get_algorithm_evaluation(self) -> dict:
+        with self._lock:
+            return self._build_algorithm_evaluation_locked()
+
+    def _build_algorithm_evaluation_locked(self) -> dict:
+        total = len(self._harm_history)
+        top_keywords = [
+            {
+                "word": word,
+                "count": cnt,
+                "category": self._keyword_categories.get(word, "neutral"),
+            }
+            for word, cnt in self._keyword_counts.most_common(12)
+        ]
+
+        if total == 0:
+            return {
+                "total_evaluated": 0,
+                "top_keywords": [],
+                "dominant_topic": "Waiting for scans",
+                "avg_harm": 0.0,
+                "avg_sentiment": 0.0,
+                "risk_ratio": 0.0,
+                "algorithm_health_score": 100,
+                "algorithm_profile": "No feed data analyzed yet",
+                "consumption_summary": "Turn on Screen Monitoring or run a Screen Scan to extract keywords, evaluate your feed algorithm, and generate a consumption summary.",
+                "stop_consuming": {
+                    "should_stop": False,
+                    "urgency": "none",
+                    "headline": "Ready to evaluate",
+                    "reason": "No concerning patterns observed yet.",
+                },
+            }
+
+        avg_harm = sum(self._harm_history) / total
+        avg_sent = sum(self._sentiment_history) / total
+        risk_ratio = self._risk_detections / max(self._posts_scanned, 1)
+        dominant_topic = self._topic_counts.most_common(1)[0][0] if self._topic_counts else "General Social Feed"
+
+        # Health score: 100 = calm & restorative, 0 = severe doom/rage loop
+        penalty = (avg_harm * 65.0) + (max(0.0, -avg_sent) * 25.0) + (risk_ratio * 20.0)
+        health_score = int(max(0, min(100, round(100.0 - penalty))))
+
+        if avg_harm >= 0.55 or (risk_ratio >= 0.5 and avg_sent < -0.25):
+            profile = "High-Arousal Doom & Outrage Loop"
+        elif avg_harm >= 0.35 or avg_sent < -0.20:
+            profile = "Emotionally Heavy / Negative Feed"
+        elif avg_sent >= 0.15 and avg_harm < 0.20:
+            profile = "Calm & Balanced Feed"
+        else:
+            profile = "Mixed / Neutral Feed"
+
+        kw_preview = ", ".join(k["word"] for k in top_keywords[:5]) or "general posts"
+        sent_desc = "negative" if avg_sent <= -0.15 else ("positive" if avg_sent >= 0.15 else "neutral")
+
+        # Determine whether the user should stop consuming
+        recent_harm = list(self._harm_history)[-3:]
+        recent_high = sum(1 for h in recent_harm if h >= 0.45) >= 2
+        if health_score <= 45 or avg_harm >= 0.55 or (recent_high and avg_sent < -0.25):
+            should_stop = True
+            urgency = "stop_now"
+            stop_headline = "You have to stop consuming this feed now"
+            stop_reason = (
+                f"Your algorithm is pushing {dominant_topic.lower()} ({kw_preview}) with "
+                f"{int(avg_harm * 100)}% average stress pressure and {sent_desc} sentiment ({avg_sent:+.2f}). "
+                "Stepping away now prevents a doomscrolling spiral."
+            )
+        elif health_score <= 70 or risk_ratio >= 0.35 or avg_harm >= 0.32:
+            should_stop = True
+            urgency = "caution"
+            stop_headline = "Consider pausing consumption soon"
+            stop_reason = (
+                f"Rising stress signals around {kw_preview}. "
+                "Take a short break or switch to calmer topics before fatigue builds."
+            )
+        else:
+            should_stop = False
+            urgency = "none"
+            stop_headline = "Feed looks manageable"
+            stop_reason = f"Current content around {kw_preview} shows low stress pressure ({int(avg_harm * 100)}%)."
+
+        consumption_summary = (
+            f"Consuming {dominant_topic} content ({self._posts_scanned} checks) featuring keywords "
+            f"[{kw_preview}]. Overall tone is {sent_desc} ({avg_sent:+.2f}) with "
+            f"algorithm health at {health_score}/100. {stop_headline}."
+        )
+
+        return {
+            "total_evaluated": total,
+            "top_keywords": top_keywords,
+            "dominant_topic": dominant_topic,
+            "avg_harm": round(avg_harm, 3),
+            "avg_sentiment": round(avg_sent, 3),
+            "risk_ratio": round(risk_ratio, 3),
+            "algorithm_health_score": health_score,
+            "algorithm_profile": profile,
+            "consumption_summary": consumption_summary,
+            "stop_consuming": {
+                "should_stop": should_stop,
+                "urgency": urgency,
+                "headline": stop_headline,
+                "reason": stop_reason,
+            },
+        }
 
     def _status_snapshot_locked(self) -> dict:
         duration = self._accumulated_sec
@@ -340,6 +570,7 @@ class ScreenMonitor:
             "last_error": self._last_error,
             "ocr_engine": self.get_ocr_engine(),
             "recent_scans": list(self._recent_scans),
+            "algorithm_evaluation": self._build_algorithm_evaluation_locked(),
         }
 
     def _monitor_loop(self):

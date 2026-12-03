@@ -57,12 +57,16 @@ class InterventionEngine:
             "severity":       self._severity(mood_state, content_result),
         }
 
-        # ── Gemini enrichment ─────────────────────────────────────────────────
-        # Personalized headline message
-        card["headline"] = generate_intervention_message(mood_state, content_result, card)
+        # ── Gemini enrichment (with local fallback if unavailable) ────────────
+        try:
+            card["headline"] = generate_intervention_message(mood_state, content_result, card)
+        except Exception:
+            card["headline"] = self._build_headline(emotion, mood_drop, flags)
 
-        # Plain-English explanation of why the content was harmful
-        card["content_explanation"] = generate_content_explanation(content_result)
+        try:
+            card["content_explanation"] = generate_content_explanation(content_result)
+        except Exception:
+            card["content_explanation"] = f"Flagged for: {', '.join(flags)}." if flags else ""
 
         return card
 

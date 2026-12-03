@@ -4,6 +4,7 @@ Builds and queries the ChromaDB vector store.
 Uses sentence-transformers/all-MiniLM-L6-v2 — tiny (80 MB), runs fine on GPU.
 """
 
+import hashlib
 import chromadb
 from chromadb.utils import embedding_functions
 from pathlib import Path
@@ -25,26 +26,36 @@ class KnowledgeBase:
     """
 
     def __init__(self, collection_name: str):
+        self.collection_name = collection_name
         self.collection = _client.get_or_create_collection(
             name=collection_name,
             embedding_function=_ef,
             metadata={"hnsw:space": "cosine"},
         )
 
-    def load_text_file(self, filepath: Path, chunk_size: int = 300):
+    def load_text_file(self, filepath: Path, chunk_size: int = 1500):
         """
-        Parses a structured text file into chunks and upserts into ChromaDB.
-        Only re-indexes if collection is empty.
+        Parses a structured text file into technique blocks and upserts into ChromaDB.
+        Automatically re-indexes whenever the source file's SHA-256 hash changes.
         """
-        if self.collection.count() > 0:
-            print(f"[KB:{self.collection.name}] Already indexed — skipping.")
-            return
-
         if not filepath.exists():
             print(f"[KB:{self.collection.name}] File not found: {filepath}")
             return
 
         text = filepath.read_text(encoding="utf-8")
+        file_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        hash_marker = DB_DIR / f"{self.collection_name}.sha256"
+
+        if self.collection.count() > 0 and hash_marker.exists():
+            if hash_marker.read_text(encoding="utf-8").strip() == file_hash:
+                print(f"[KB:{self.collection.name}] Already up-to-date — skipping.")
+                return
+
+        # Clear stale or broken chunks before re-indexing updated knowledge base
+        existing = self.collection.get()
+        if existing and existing.get("ids"):
+            self.collection.delete(ids=existing["ids"])
+
         chunks = self._chunk(text, chunk_size)
 
         if not chunks:
@@ -55,6 +66,7 @@ class KnowledgeBase:
             documents=chunks,
             ids=[f"chunk_{i}" for i in range(len(chunks))],
         )
+        hash_marker.write_text(file_hash, encoding="utf-8")
 
         print(f"[KB:{self.collection.name}] Indexed {len(chunks)} chunks from {filepath.name}")
 
@@ -95,34 +107,35 @@ class KnowledgeBase:
     # ── Internal ──────────────────────────────────────────────────────────────
 
     def _chunk(self, text: str, chunk_size: int) -> list[str]:
-        """Split by TECHNIQUE blocks first, then by size."""
-        blocks = text.split("\n\nTECHNIQUE:")
+        """Split by TECHNIQUE blocks while preserving line structure for _parse_technique()."""
+        normalized = text.replace("\r\n", "\n").strip()
+        blocks = normalized.split("\n\nTECHNIQUE:")
         chunks = []
 
         for i, block in enumerate(blocks):
             block = block.strip()
-
             if not block:
                 continue
 
-            if i > 0:
-                block = "TECHNIQUE: " + block
+            if i > 0 or not block.startswith("TECHNIQUE:"):
+                if not block.startswith("TECHNIQUE:"):
+                    block = "TECHNIQUE: " + block
 
             if len(block) <= chunk_size:
                 chunks.append(block)
             else:
-                words = block.split()
+                # Split by lines rather than words so TECHNIQUE/DURATION/WHY/steps stay intact
+                lines = block.splitlines()
                 current = []
-
-                for w in words:
-                    current.append(w)
-
-                    if len(" ".join(current)) >= chunk_size:
-                        chunks.append(" ".join(current))
-                        current = []
-
+                for line in lines:
+                    candidate = "\n".join(current + [line])
+                    if current and len(candidate) > chunk_size:
+                        chunks.append("\n".join(current))
+                        current = [line]
+                    else:
+                        current.append(line)
                 if current:
-                    chunks.append(" ".join(current))
+                    chunks.append("\n".join(current))
 
         return [c for c in chunks if len(c.strip()) > 20]
 

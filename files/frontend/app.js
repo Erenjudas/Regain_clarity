@@ -76,6 +76,9 @@ const state = {
   monitoring: null,
   mood: null,
   camera: null,
+  engines: null,
+  breakTimer: null,
+  breakTickTimer: null,
   lastContent: null,
   lastIntervention: null,
   pollTimer: null,
@@ -83,6 +86,35 @@ const state = {
   breatheTimer: null,
   breatheRunning: false
 };
+
+const VALID_THEMES = ['cream', 'dark', 'sage', 'dusk'];
+
+function applyTheme(theme) {
+  const chosen = VALID_THEMES.includes(theme) ? theme : 'cream';
+  document.documentElement.setAttribute('data-theme', chosen);
+  localStorage.setItem('clarityTheme', chosen);
+  const sel = document.getElementById('theme-select');
+  if (sel && sel.value !== chosen) sel.value = chosen;
+  renderOverviewCharts();
+  renderMoodView();
+}
+
+function renderKeywordChips(container, keywords) {
+  if (!container) return;
+  const list = Array.isArray(keywords) ? keywords : [];
+  if (!list.length) {
+    container.innerHTML = '';
+    return;
+  }
+  container.innerHTML = list
+    .map((kw) => {
+      const word = typeof kw === 'string' ? kw : kw.word;
+      const cat = typeof kw === 'string' ? 'neutral' : kw.category || 'neutral';
+      const cnt = typeof kw === 'object' && kw.count ? `<span class="kw-count">×${kw.count}</span>` : '';
+      return `<span class="kw-chip kw-${escapeHtml(cat)}">${escapeHtml(word)}${cnt}</span>`;
+    })
+    .join('');
+}
 
 /* ── Helpers ─────────────────────────────────────────────────────────────── */
 
@@ -214,13 +246,17 @@ async function syncAll() {
   }
 
   try {
-    const [monData, moodData] = await Promise.all([
+    const [monData, moodData, timerData, engineData] = await Promise.all([
       apiFetch('/monitoring/status', {}, 5000),
-      apiFetch('/mood/state', {}, 5000)
+      apiFetch('/mood/state', {}, 5000),
+      apiFetch('/break-timer/status', {}, 5000).catch(() => null),
+      apiFetch('/engines/versions', {}, 5000).catch(() => null)
     ]);
     state.monitoring = monData;
     state.mood = moodData.mood || null;
     state.camera = moodData.camera || null;
+    if (timerData) state.breakTimer = timerData;
+    if (engineData) state.engines = engineData;
     renderAll();
   } catch (err) {
     console.warn('Sync warning:', err.message);
@@ -232,6 +268,9 @@ async function syncAll() {
 function renderAll() {
   renderMonitoringState();
   renderOverview();
+  renderAlgorithmEvaluation();
+  renderBreakTimer();
+  renderEngineSelectors();
   renderMoodView();
 }
 
@@ -343,6 +382,14 @@ function renderOverview() {
   const compound = Number(mood.compound_score || 0);
   const wellbeingEl = document.getElementById('ov-stat-mood');
   const wellbeingChip = document.getElementById('ov-wellbeing-chip');
+  const moodSubEl = document.getElementById('ov-stat-mood-sub');
+  const cam = state.camera || {};
+  if (moodSubEl && cam.emotion) {
+    const emoLabel = cam.emotion.charAt(0).toUpperCase() + cam.emotion.slice(1);
+    moodSubEl.textContent = cam.smile_detected
+      ? `Live camera: ${emoLabel} (Smile detected)`
+      : `Live camera: ${emoLabel}`;
+  }
   if (!mood.window_entries) {
     wellbeingEl.textContent = 'Waiting';
     wellbeingChip.textContent = 'No readings yet';
@@ -384,6 +431,114 @@ function renderOverview() {
   renderOverviewCharts();
 }
 
+function renderAlgorithmEvaluation() {
+  const algo = state.monitoring && state.monitoring.algorithm_evaluation;
+  const emptyEl = document.getElementById('ov-algo-empty');
+  const bodyEl = document.getElementById('ov-algo-body');
+  const healthChip = document.getElementById('ov-algo-health');
+  if (!algo || !emptyEl || !bodyEl) return;
+
+  const score = Number(algo.algorithm_health_score ?? 100);
+  healthChip.textContent = `Health: ${score}/100`;
+  healthChip.className = `state-chip ${score <= 45 ? 'pause' : score <= 70 ? 'elevated' : 'calm'}`;
+
+  if (!algo.total_evaluated) {
+    emptyEl.classList.remove('hidden');
+    bodyEl.classList.add('hidden');
+    return;
+  }
+
+  emptyEl.classList.add('hidden');
+  bodyEl.classList.remove('hidden');
+  document.getElementById('ov-algo-summary').textContent = algo.consumption_summary || '';
+  document.getElementById('ov-algo-meta').textContent =
+    `Algorithm Profile: ${algo.algorithm_profile} · Topic: ${algo.dominant_topic} · Avg Sentiment: ${Number(algo.avg_sentiment || 0).toFixed(2)}`;
+  renderKeywordChips(document.getElementById('ov-algo-keywords'), algo.top_keywords || []);
+
+  const stop = algo.stop_consuming || {};
+  const banner = document.getElementById('ov-stop-banner');
+  banner.className = `stop-banner ${stop.urgency || 'none'}`;
+  document.getElementById('ov-stop-title').textContent = stop.headline || 'Feed looks manageable';
+  document.getElementById('ov-stop-desc').textContent = stop.reason || '';
+}
+
+function renderBreakTimer() {
+  const bt = state.breakTimer;
+  if (!bt) return;
+
+  const chip = document.getElementById('bt-status-chip');
+  const elapsedEl = document.getElementById('bt-elapsed');
+  const remEl = document.getElementById('bt-remaining');
+  const fillEl = document.getElementById('bt-progress-fill');
+  const promiseEl = document.getElementById('bt-promise-text');
+  const btnStart = document.getElementById('bt-btn-start');
+  const btnPause = document.getElementById('bt-btn-pause');
+
+  if (chip) {
+    chip.textContent = bt.triggered ? 'Limit Reached' : bt.active ? 'Running' : 'Paused';
+    chip.className = `state-chip ${bt.triggered ? 'pause' : bt.active ? 'elevated' : ''}`;
+  }
+  if (elapsedEl) elapsedEl.textContent = formatDuration(bt.elapsed_sec || 0);
+  if (remEl) remEl.textContent = formatDuration(bt.remaining_sec || 0);
+  if (fillEl) fillEl.style.width = `${Math.min(100, Math.max(0, bt.progress_pct || 0))}%`;
+  if (promiseEl) {
+    promiseEl.textContent = `Goal (${bt.user_name}): "I will stop using ${bt.goal_label} after ${bt.limit_minutes} minutes."`;
+  }
+  if (btnStart) {
+    btnStart.textContent = bt.active ? 'Update Limit' : bt.elapsed_sec > 0 ? 'Resume Timer' : 'Start Screen Timer';
+  }
+  if (btnPause) btnPause.disabled = !bt.active;
+
+  // Show Break Modal Popup when limit is reached and not acknowledged
+  const modal = document.getElementById('break-modal-backdrop');
+  if (modal) {
+    if (bt.triggered && !bt.acknowledged) {
+      document.getElementById('break-modal-title').textContent = bt.popup_title || `Time for a Break, ${bt.user_name}!`;
+      document.getElementById('break-modal-msg').textContent = bt.popup_message || '';
+      modal.classList.remove('hidden');
+    } else {
+      modal.classList.add('hidden');
+    }
+  }
+}
+
+function renderEngineSelectors() {
+  const eng = state.engines;
+  if (!eng) return;
+
+  const nlpSel = document.getElementById('nlp-version-select');
+  const cvSel = document.getElementById('cv-version-select');
+  const chip = document.getElementById('engine-active-chip');
+  const nlpHint = document.getElementById('nlp-version-hint');
+  const cvHint = document.getElementById('cv-version-hint');
+
+  if (eng.nlp && nlpSel) {
+    nlpSel.value = eng.nlp.active;
+    if (nlpHint && eng.nlp.details) nlpHint.textContent = eng.nlp.details.description;
+  }
+  if (eng.cv && cvSel) {
+    cvSel.value = eng.cv.active;
+    if (cvHint && eng.cv.details) {
+      const camNote = eng.cv.camera_available ? 'Webcam connected.' : 'No webcam detected (demo/mock affect mode).';
+      cvHint.textContent = `${eng.cv.details.description} (${camNote})`;
+    }
+  }
+  if (chip && eng.nlp && eng.cv) {
+    chip.textContent = `${eng.nlp.active} · CV ${eng.cv.active}`;
+  }
+}
+
+function themeColors() {
+  const cs = getComputedStyle(document.documentElement);
+  return {
+    indigo: cs.getPropertyValue('--indigo').trim() || '#0B1325',
+    border: cs.getPropertyValue('--border').trim() || 'rgba(11, 19, 37, 0.11)',
+    muted: cs.getPropertyValue('--indigo-muted').trim() || 'rgba(11, 19, 37, 0.55)',
+    celadon: cs.getPropertyValue('--celadon').trim() || '#A9CDBE',
+    gold: cs.getPropertyValue('--gold').trim() || '#F2B53A'
+  };
+}
+
 function renderOverviewCharts() {
   const moodScores = (state.mood && state.mood.history_scores) || [];
   const scans = (state.monitoring && state.monitoring.recent_scans) || [];
@@ -401,6 +556,7 @@ function renderOverviewCharts() {
   emptyEl.classList.add('hidden');
   wrapEl.classList.remove('hidden');
 
+  const colors = themeColors();
   const canvas = document.getElementById('ov-trend-canvas');
   const ctx = canvas.getContext('2d');
   const w = canvas.width;
@@ -412,7 +568,7 @@ function renderOverviewCharts() {
   const gh = h - pad.t - pad.b;
 
   // Minimal grid
-  ctx.strokeStyle = 'rgba(11, 19, 37, 0.08)';
+  ctx.strokeStyle = colors.border;
   ctx.lineWidth = 1;
   [0, 0.5, 1].forEach((t) => {
     const y = pad.t + t * gh;
@@ -423,10 +579,10 @@ function renderOverviewCharts() {
   });
 
   if (moodScores.length) {
-    drawSeries(ctx, moodScores, -1, 1, pad, gw, gh, '#A9CDBE', 2.4);
+    drawSeries(ctx, moodScores, -1, 1, pad, gw, gh, colors.celadon, 2.4, colors.gold);
   }
   if (riskScores.length) {
-    drawSeries(ctx, riskScores, 0, 1, pad, gw, gh, '#F2B53A', 2.2);
+    drawSeries(ctx, riskScores, 0, 1, pad, gw, gh, colors.gold, 2.2, colors.gold);
   }
 }
 
@@ -438,7 +594,11 @@ function renderMoodView() {
   const compound = Number(mood.compound_score || 0);
   document.getElementById('mood-val-compound').textContent = (compound >= 0 ? '+' : '') + compound.toFixed(2);
   document.getElementById('mood-val-trend').textContent = `Trend: ${(mood.trend || 'stable').charAt(0).toUpperCase() + (mood.trend || 'stable').slice(1)}`;
-  document.getElementById('mood-val-emotion').textContent = mood.dominant_emotion || 'neutral';
+  const cam = state.camera || {};
+  const emoName = mood.dominant_emotion || cam.emotion || 'neutral';
+  document.getElementById('mood-val-emotion').textContent = cam.smile_detected
+    ? `${emoName} (smile)`
+    : emoName;
   document.getElementById('mood-val-drop').textContent = `${Math.round((mood.mood_drop_pct || 0) * 100)}%`;
   document.getElementById('mood-val-baseline').textContent =
     mood.baseline !== null && mood.baseline !== undefined
@@ -464,7 +624,8 @@ function renderMoodView() {
     const gw = canvas.width - pad.l - pad.r;
     const gh = canvas.height - pad.t - pad.b;
 
-    ctx.strokeStyle = 'rgba(11, 19, 37, 0.08)';
+    const colors = themeColors();
+    ctx.strokeStyle = colors.border;
     ctx.lineWidth = 1;
     [0, 0.5, 1].forEach((t) => {
       const y = pad.t + t * gh;
@@ -473,13 +634,13 @@ function renderMoodView() {
       ctx.lineTo(canvas.width - pad.r, y);
       ctx.stroke();
     });
-    ctx.fillStyle = 'rgba(11, 19, 37, 0.55)';
+    ctx.fillStyle = colors.muted;
     ctx.font = '11px "IBM Plex Sans", sans-serif';
     ctx.fillText('+1', 6, pad.t + 8);
     ctx.fillText('0', 10, pad.t + gh / 2 + 4);
     ctx.fillText('-1', 6, canvas.height - pad.b);
 
-    drawSeries(ctx, scores, -1, 1, pad, gw, gh, '#0B1325', 2.2);
+    drawSeries(ctx, scores, -1, 1, pad, gw, gh, colors.indigo, 2.2, colors.gold);
   }
 
   // Pattern frequency bars from real scans
@@ -524,7 +685,7 @@ function renderMoodView() {
   }
 }
 
-function drawSeries(ctx, vals, min, max, pad, gw, gh, color, width) {
+function drawSeries(ctx, vals, min, max, pad, gw, gh, color, width, accentColor = '#F2B53A') {
   const pts = vals.map((v, i) => ({
     x: vals.length === 1 ? pad.l + gw / 2 : pad.l + (i / (vals.length - 1)) * gw,
     y: pad.t + (1 - Math.max(0, Math.min(1, (v - min) / (max - min)))) * gh
@@ -540,7 +701,7 @@ function drawSeries(ctx, vals, min, max, pad, gw, gh, color, width) {
   pts.forEach((p, idx) => {
     ctx.beginPath();
     ctx.arc(p.x, p.y, idx === pts.length - 1 ? 4 : 2.5, 0, Math.PI * 2);
-    ctx.fillStyle = idx === pts.length - 1 ? '#F2B53A' : color;
+    ctx.fillStyle = idx === pts.length - 1 ? accentColor : color;
     ctx.fill();
   });
 }
@@ -575,7 +736,7 @@ async function scanScreenOnce() {
   btn.disabled = true;
   btn.textContent = 'Scanning...';
   try {
-    const data = await apiFetch('/screen/analyze', {}, 24000);
+    const data = await apiFetch('/screen/analyze', {}, 30000);
     document.getElementById('mon-screen-empty').classList.add('hidden');
     document.getElementById('mon-screen-result').classList.remove('hidden');
 
@@ -587,11 +748,13 @@ async function scanScreenOnce() {
       riskChip.className = `state-chip ${harm >= 0.45 ? 'elevated' : 'calm'}`;
       document.getElementById('mon-screen-summary').textContent =
         harm >= 0.45
-          ? 'Stress-heavy or emotionally charged wording was detected on screen.'
-          : 'Visible screen text looks calm with low stress pressure.';
+          ? `Stress-heavy or emotionally charged wording detected (${analysis.topic || 'Feed'}).`
+          : `Visible screen text looks calm (${analysis.topic || 'General'}).`;
+      renderKeywordChips(document.getElementById('mon-screen-keywords'), analysis.keywords || []);
     } else {
       riskChip.textContent = 'No text';
       document.getElementById('mon-screen-summary').textContent = data.message || 'No readable post text detected.';
+      renderKeywordChips(document.getElementById('mon-screen-keywords'), []);
     }
     document.getElementById('mon-screen-raw').textContent = data.screen_text || data.message || '';
     await syncAll();
@@ -625,7 +788,7 @@ async function analyzePost() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text })
       },
-      20000
+      30000
     );
 
     const c = data.content || {};
@@ -656,6 +819,11 @@ async function analyzePost() {
       (harm >= 0.35
         ? 'This post uses wording that can raise frustration, worry, or urgency.'
         : 'This post appears balanced and unlikely to add stress.');
+    const topicMetaEl = document.getElementById('content-topic-meta');
+    if (topicMetaEl) {
+      topicMetaEl.textContent = `Topic: ${c.topic || 'General'} · NLP: ${c.nlp_version || 'v3_deep'}`;
+    }
+    renderKeywordChips(document.getElementById('content-keywords'), c.keywords || []);
 
     const signals = describeContentSignals(c, m);
     const sigWrap = document.getElementById('content-signal-cards');
@@ -746,7 +914,9 @@ function showCbtPractice(title, duration, headline, steps, why) {
   document.getElementById('th-cbt-title').textContent = title;
   document.getElementById('th-cbt-duration').textContent = duration;
   document.getElementById('th-cbt-headline').textContent = headline || '';
-  document.getElementById('th-cbt-steps').innerHTML = (steps || []).map((s) => `<li>${escapeHtml(s)}</li>`).join('');
+  document.getElementById('th-cbt-steps').innerHTML = (steps || [])
+    .map((s) => `<li>${escapeHtml(String(s).replace(/^\d+\.\s*/, ''))}</li>`)
+    .join('');
   document.getElementById('th-cbt-why').textContent = why ? `Why this helps: ${why}` : '';
 }
 
@@ -920,6 +1090,133 @@ document.addEventListener('DOMContentLoaded', () => {
     toggleBreathing();
   }
 
+  // Theme selector
+  const savedTheme = localStorage.getItem('clarityTheme') || 'cream';
+  applyTheme(savedTheme);
+  document.getElementById('theme-select').addEventListener('change', (e) => {
+    applyTheme(e.target.value);
+    showToast('Theme Updated', `Switched to ${e.target.options[e.target.selectedIndex].text}.`);
+  });
+
+  // NLP & CV version selectors
+  document.getElementById('nlp-version-select').addEventListener('change', async (e) => {
+    try {
+      const nlpInfo = await apiFetch('/engines/nlp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ version: e.target.value })
+      });
+      if (!state.engines) state.engines = {};
+      state.engines.nlp = nlpInfo;
+      renderEngineSelectors();
+      showToast('NLP Version Updated', nlpInfo.details ? nlpInfo.details.name : e.target.value);
+    } catch (err) {
+      showToast('NLP Switch Error', err.message);
+    }
+  });
+
+  document.getElementById('cv-version-select').addEventListener('change', async (e) => {
+    try {
+      const cvInfo = await apiFetch('/engines/cv', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ version: e.target.value })
+      });
+      if (!state.engines) state.engines = {};
+      state.engines.cv = cvInfo;
+      renderEngineSelectors();
+      showToast('CV Backend Updated', cvInfo.details ? cvInfo.details.name : e.target.value);
+    } catch (err) {
+      showToast('CV Switch Error', err.message);
+    }
+  });
+
+  // Daily Screen Time & Social Media Break Timer
+  document.getElementById('bt-btn-start').addEventListener('click', async () => {
+    const user_name = (document.getElementById('bt-name').value || 'Ashar').trim();
+    const limit_minutes = Math.max(0.05, Number(document.getElementById('bt-minutes').value || 30));
+    const goal_label = (document.getElementById('bt-goal').value || 'Social Media').trim();
+    try {
+      state.breakTimer = await apiFetch('/break-timer/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user_name, limit_minutes, goal_label })
+      });
+      renderBreakTimer();
+      showToast('Screen Timer Started', `${user_name}, reminder set for ${limit_minutes} min on ${goal_label}.`);
+    } catch (err) {
+      showToast('Timer Error', err.message);
+    }
+  });
+
+  document.getElementById('bt-btn-pause').addEventListener('click', async () => {
+    try {
+      state.breakTimer = await apiFetch('/break-timer/pause', { method: 'POST' });
+      renderBreakTimer();
+    } catch (err) {
+      showToast('Timer Error', err.message);
+    }
+  });
+
+  document.getElementById('bt-btn-reset').addEventListener('click', async () => {
+    try {
+      state.breakTimer = await apiFetch('/break-timer/reset', { method: 'POST' });
+      renderBreakTimer();
+      showToast('Timer Reset', 'Daily screen time counter reset to 00:00.');
+    } catch (err) {
+      showToast('Timer Error', err.message);
+    }
+  });
+
+  // Break Modal actions
+  document.getElementById('bm-btn-therapy').addEventListener('click', async () => {
+    try {
+      state.breakTimer = await apiFetch('/break-timer/acknowledge', { method: 'POST' });
+    } catch (_) {}
+    document.getElementById('break-modal-backdrop').classList.add('hidden');
+    switchView('therapy');
+    if (!state.breatheRunning) toggleBreathing();
+  });
+
+  document.getElementById('bm-btn-snooze').addEventListener('click', async () => {
+    try {
+      state.breakTimer = await apiFetch('/break-timer/snooze', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ extra_minutes: 5 })
+      });
+      renderBreakTimer();
+      showToast('Snoozed 5 Minutes', 'We will remind you again in 5 minutes.');
+    } catch (err) {
+      showToast('Snooze Error', err.message);
+    }
+  });
+
+  document.getElementById('bm-btn-dismiss').addEventListener('click', async () => {
+    try {
+      state.breakTimer = await apiFetch('/break-timer/acknowledge', { method: 'POST' });
+    } catch (_) {}
+    document.getElementById('break-modal-backdrop').classList.add('hidden');
+  });
+
+  // Smooth 1s client countdown tick synced with backend
+  state.breakTickTimer = setInterval(async () => {
+    if (!state.breakTimer || !state.breakTimer.active) return;
+    state.breakTimer.elapsed_sec = (state.breakTimer.elapsed_sec || 0) + 1;
+    state.breakTimer.remaining_sec = Math.max(0, (state.breakTimer.limit_sec || 0) - state.breakTimer.elapsed_sec);
+    const lim = Math.max(1, state.breakTimer.limit_sec || 1);
+    state.breakTimer.progress_pct = Math.min(100, (state.breakTimer.elapsed_sec / lim) * 100);
+    if (state.breakTimer.remaining_sec <= 0 && !state.breakTimer.triggered) {
+      try {
+        state.breakTimer = await apiFetch('/break-timer/status', {}, 4000);
+      } catch (_) {
+        state.breakTimer.triggered = true;
+        state.breakTimer.acknowledged = false;
+      }
+    }
+    renderBreakTimer();
+  }, 1000);
+
   syncAll();
-  state.pollTimer = setInterval(syncAll, 5000);
+  state.pollTimer = setInterval(syncAll, 2500);
 });

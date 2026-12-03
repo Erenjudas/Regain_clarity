@@ -22,7 +22,14 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, validator
 
-from app.api.schemas import ContentRequest, MoodIngestionRequest, MonitoringStartRequest
+from app.api.schemas import (
+    BreakTimerConfigRequest,
+    BreakTimerSnoozeRequest,
+    ContentRequest,
+    EngineVersionRequest,
+    MoodIngestionRequest,
+    MonitoringStartRequest,
+)
 
 from app.nlp.content_analyzer import content_analyzer
 from app.mood.tracker import mood_tracker
@@ -30,13 +37,14 @@ from app.rag.intervention_engine import intervention_engine
 from app.cv.emotion_detector import EmotionDetector
 from app.screen.screen_monitor import screen_monitor
 from app.utils.desktop_notifier import desktop_notifier
+from app.utils.break_timer import break_timer
 from app.rag.gemini_client import generate_weekly_summary, get_llm_status
 
 log = logging.getLogger("clarity.routes")
 
 router = APIRouter()
 
-detector = EmotionDetector(sample_interval=5.0)
+detector = EmotionDetector(sample_interval=1.5)
 detector.start()
 
 
@@ -65,10 +73,15 @@ def _safe_content_result() -> dict:
 
 @router.get("/health")
 def health():
+    from app.rag.knowledge_base import cbt_kb
     llm = get_llm_status()
     return _ok({
-        "service":    "Regain Clarity",
-        "llm":        llm,
+        "service":     "Regain Clarity",
+        "llm":         llm,
+        "ocr_engine":  screen_monitor.get_ocr_engine(),
+        "nlp_version": content_analyzer.nlp_version,
+        "cv_backend":  detector.backend,
+        "cbt_chunks":  cbt_kb.collection.count(),
     })
 
 
@@ -263,12 +276,25 @@ def analyze_screen():
         intervention     = None
 
         if analysis:
+            mood_tracker.ingest_nlp(
+                sentiment_score=analysis.get("sentiment_score", 0.0),
+                label=analysis.get("sentiment_label", "NEUTRAL"),
+            )
+            mood_state = mood_tracker.get_state()
             try:
                 should_intervene = intervention_engine.should_intervene(mood_state, analysis)
                 if should_intervene:
                     intervention = intervention_engine.get_intervention(mood_state, analysis)
             except Exception as iv_exc:
                 log.warning("Screen intervention failed: %s", iv_exc)
+
+            screen_monitor.record_scan(
+                snippet=screen_result.get("screen_text", ""),
+                analysis=analysis,
+                mood_state=mood_state,
+                intervened=should_intervene,
+                source="manual-ocr",
+            )
 
             harm_score = analysis.get("harm_score", 0.0)
             flags      = analysis.get("flags", [])
@@ -290,6 +316,7 @@ def analyze_screen():
             "camera":     cv_reading,
             "intervene":  should_intervene,
             "intervention": intervention,
+            "algorithm_evaluation": screen_monitor.get_algorithm_evaluation(),
         })
     except Exception as exc:
         log.error("screen/analyze failed: %s\n%s", exc, traceback.format_exc())
@@ -390,4 +417,115 @@ def get_monitoring_status():
         return _ok({**status, "recent_notifications": desktop_notifier.get_recent()})
     except Exception as exc:
         log.error("monitoring/status failed: %s", exc)
+        return _err(str(exc))
+
+
+# ── Algorithm & Consumption Evaluation ────────────────────────────────────────
+
+@router.get("/algorithm/summary")
+def get_algorithm_summary():
+    try:
+        return _ok(screen_monitor.get_algorithm_evaluation())
+    except Exception as exc:
+        log.error("algorithm/summary failed: %s", exc)
+        return _err(str(exc))
+
+
+# ── NLP & CV Version Management ───────────────────────────────────────────────
+
+@router.get("/engines/versions")
+def get_engine_versions():
+    try:
+        return _ok({
+            "nlp": content_analyzer.get_version_info(),
+            "cv": detector.get_version_info(),
+            "ocr": screen_monitor.get_ocr_engine(),
+        })
+    except Exception as exc:
+        log.error("engines/versions failed: %s", exc)
+        return _err(str(exc))
+
+
+@router.post("/engines/nlp")
+def set_nlp_version(req: EngineVersionRequest):
+    try:
+        return _ok(content_analyzer.set_version(req.version))
+    except ValueError as ve:
+        return _err(str(ve), status_code=422)
+    except Exception as exc:
+        log.error("engines/nlp failed: %s", exc)
+        return _err(str(exc))
+
+
+@router.post("/engines/cv")
+def set_cv_version(req: EngineVersionRequest):
+    try:
+        return _ok(detector.set_backend(req.version))
+    except ValueError as ve:
+        return _err(str(ve), status_code=422)
+    except Exception as exc:
+        log.error("engines/cv failed: %s", exc)
+        return _err(str(exc))
+
+
+# ── Daily Screen Time / Social Media Break Timer ──────────────────────────────
+
+@router.get("/break-timer/status")
+def get_break_timer_status():
+    try:
+        return _ok(break_timer.get_status())
+    except Exception as exc:
+        log.error("break-timer/status failed: %s", exc)
+        return _err(str(exc))
+
+
+@router.post("/break-timer/start")
+def start_break_timer(req: BreakTimerConfigRequest):
+    try:
+        data = break_timer.configure(
+            user_name=req.user_name,
+            limit_minutes=req.limit_minutes,
+            goal_label=req.goal_label,
+            active=True,
+            reset_elapsed=bool(req.reset_elapsed),
+        )
+        return _ok(data)
+    except Exception as exc:
+        log.error("break-timer/start failed: %s", exc)
+        return _err(str(exc))
+
+
+@router.post("/break-timer/pause")
+def pause_break_timer():
+    try:
+        return _ok(break_timer.pause())
+    except Exception as exc:
+        log.error("break-timer/pause failed: %s", exc)
+        return _err(str(exc))
+
+
+@router.post("/break-timer/reset")
+def reset_break_timer():
+    try:
+        return _ok(break_timer.reset())
+    except Exception as exc:
+        log.error("break-timer/reset failed: %s", exc)
+        return _err(str(exc))
+
+
+@router.post("/break-timer/snooze")
+def snooze_break_timer(req: BreakTimerSnoozeRequest):
+    try:
+        return _ok(break_timer.snooze(extra_minutes=req.extra_minutes or 5.0))
+    except Exception as exc:
+        log.error("break-timer/snooze failed: %s", exc)
+        return _err(str(exc))
+
+
+@router.post("/break-timer/acknowledge")
+def acknowledge_break_timer():
+    try:
+        return _ok(break_timer.acknowledge())
+    except Exception as exc:
+        log.error("break-timer/acknowledge failed: %s", exc)
         return _err(str(exc))

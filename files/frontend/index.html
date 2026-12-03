@@ -36,6 +36,12 @@
       </nav>
 
       <div class="topbar-right">
+        <select id="theme-select" class="theme-select" aria-label="Color Theme" title="Switch Visual Theme">
+          <option value="cream">Theme: Warm Cream</option>
+          <option value="dark">Theme: Midnight</option>
+          <option value="sage">Theme: Calm Sage</option>
+          <option value="dusk">Theme: Soft Dusk</option>
+        </select>
         <span class="status-pill" id="global-monitor-pill">
           <span class="status-dot" id="global-monitor-dot"></span>
           <span id="global-monitor-text">Monitoring Stopped</span>
@@ -141,6 +147,73 @@
             <div id="ov-insight-body" class="hidden">
               <p class="insight-lead" id="ov-insight-lead"></p>
               <div id="ov-insight-bars" class="bars-list"></div>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="section-heading">Algorithm Evaluation &amp; Consumption Summary</h2>
+                <p class="section-sub">Evaluates your feed from OCR-extracted keywords &amp; sentiment</p>
+              </div>
+              <span class="state-chip" id="ov-algo-health">Health: 100/100</span>
+            </div>
+
+            <div id="ov-algo-empty" class="empty-box">
+              Turn on Screen Monitoring or scan a post to extract keywords, evaluate your feed algorithm, and see whether you should stop consuming.
+            </div>
+            <div id="ov-algo-body" class="hidden">
+              <p class="insight-lead" id="ov-algo-summary"></p>
+              <div class="activity-meta" id="ov-algo-meta"></div>
+              <div class="keyword-cloud" id="ov-algo-keywords"></div>
+              <div class="stop-banner none" id="ov-stop-banner">
+                <div class="stop-banner-title" id="ov-stop-title">Feed looks manageable</div>
+                <div class="stop-banner-desc" id="ov-stop-desc"></div>
+              </div>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="section-heading">Daily Screen Time &amp; Social Media Limit</h2>
+                <p class="section-sub">Set your personal limit — pops up when it's time to take a break</p>
+              </div>
+              <span class="state-chip" id="bt-status-chip">Not started</span>
+            </div>
+
+            <div class="break-timer-grid">
+              <div>
+                <label for="bt-name" class="field-label">Your Name</label>
+                <input id="bt-name" class="text-input" type="text" value="Ashar" placeholder="Ashar" />
+              </div>
+              <div>
+                <label for="bt-minutes" class="field-label">Limit (min)</label>
+                <input id="bt-minutes" class="text-input mono" type="number" min="0.1" max="720" step="0.1" value="30" />
+              </div>
+              <div>
+                <label for="bt-goal" class="field-label">Platform / Goal</label>
+                <input id="bt-goal" class="text-input" type="text" value="Social Media" placeholder="Social Media" />
+              </div>
+            </div>
+
+            <p class="activity-meta" id="bt-promise-text">
+              Goal: "I will stop using Social Media after 30 minutes."
+            </p>
+
+            <div class="break-progress-track">
+              <div class="break-progress-fill" id="bt-progress-fill"></div>
+            </div>
+
+            <div class="break-timer-status-row">
+              <span>Used: <strong class="mono" id="bt-elapsed">00:00</strong></span>
+              <span>Remaining: <strong class="mono" id="bt-remaining">30:00</strong></span>
+            </div>
+
+            <div class="control-actions wrap">
+              <button class="btn btn-primary btn-sm" id="bt-btn-start">Start Screen Timer</button>
+              <button class="btn btn-secondary btn-sm" id="bt-btn-pause" disabled>Pause</button>
+              <button class="btn btn-ghost btn-sm" id="bt-btn-reset">Reset</button>
             </div>
           </article>
 
@@ -282,6 +355,7 @@
 
           <div id="mon-screen-result" class="hidden">
             <p class="insight-lead" id="mon-screen-summary"></p>
+            <div class="keyword-cloud" id="mon-screen-keywords"></div>
             <details class="advanced-details">
               <summary>View extracted screen text (advanced)</summary>
               <pre id="mon-screen-raw" class="raw-pre"></pre>
@@ -296,6 +370,37 @@
           <ul id="mon-notif-list" class="activity-list hidden"></ul>
         </article>
       </div>
+
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <h2 class="section-heading">AI Engine Versions (NLP &amp; Computer Vision)</h2>
+            <p class="section-sub">Switch NLP sentiment/keyword models and DeepFace CV detector backends at runtime</p>
+          </div>
+          <span class="state-chip calm" id="engine-active-chip">NLP v3 · CV OpenCV</span>
+        </div>
+        <div class="engine-grid">
+          <div>
+            <label for="nlp-version-select" class="field-label">NLP Analysis Version</label>
+            <select id="nlp-version-select" class="select-input full">
+              <option value="v1_vader">NLP v1 — Fast VADER + Lexicon</option>
+              <option value="v2_transformer">NLP v2 — DistilBERT + Toxic-BERT + VADER</option>
+              <option value="v3_deep" selected>NLP v3 — Hybrid TF-IDF Keywords + Topic + Transformers</option>
+            </select>
+            <p class="engine-hint" id="nlp-version-hint">Full transformer pipeline plus TF-IDF keyword extraction &amp; topic classification.</p>
+          </div>
+          <div>
+            <label for="cv-version-select" class="field-label">Computer Vision (CV) Backend Version</label>
+            <select id="cv-version-select" class="select-input full">
+              <option value="opencv" selected>CV v1 — OpenCV Haar/DNN (Fastest)</option>
+              <option value="ssd">CV v2 — OpenCV SSD (Balanced)</option>
+              <option value="mtcnn">CV v3 — MTCNN Cascaded Landmarks</option>
+              <option value="retinaface">CV v4 — RetinaFace (High Precision / GPU)</option>
+            </select>
+            <p class="engine-hint" id="cv-version-hint">Fastest low-latency face detection for continuous monitoring.</p>
+          </div>
+        </div>
+      </article>
 
       <article class="card">
         <div class="card-head">
@@ -373,6 +478,8 @@
             <div class="explanation-summary" id="content-summary-box">
               <h3 class="editorial-sub" id="content-headline"></h3>
               <p id="content-meaning"></p>
+              <div class="activity-meta" id="content-topic-meta"></div>
+              <div class="keyword-cloud" id="content-keywords"></div>
             </div>
 
             <div id="content-signal-cards" class="signal-explain-list"></div>
@@ -574,6 +681,22 @@
       </div>
     </section>
   </main>
+
+  <!-- DAILY SCREEN TIME BREAK MODAL POPUP -->
+  <div class="break-modal-backdrop hidden" id="break-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="break-modal-title">
+    <div class="break-modal">
+      <div class="eyebrow">Daily Screen Time Reached</div>
+      <h2 class="break-modal-title" id="break-modal-title">Time for a Break, Ashar!</h2>
+      <p class="break-modal-msg" id="break-modal-msg">
+        Ashar, you have done your daily screen time — now it's time to break!
+      </p>
+      <div class="break-modal-actions">
+        <button class="btn btn-primary" id="bm-btn-therapy">Take a Break (Therapy Mode)</button>
+        <button class="btn btn-secondary" id="bm-btn-snooze">Snooze 5 min</button>
+        <button class="btn btn-ghost" id="bm-btn-dismiss">Dismiss</button>
+      </div>
+    </div>
+  </div>
 
   <!-- NON-INTRUSIVE TOAST CONTAINER -->
   <div class="toast-stack" id="toast-stack"></div>

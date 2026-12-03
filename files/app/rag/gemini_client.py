@@ -22,12 +22,21 @@ import json
 import logging
 import os
 import random
+import re
 import sqlite3
 import threading
 import time
 from collections import OrderedDict
 from pathlib import Path
 from typing import Optional
+
+try:
+    from dotenv import load_dotenv
+    _ENV_PATH = Path(__file__).resolve().parent.parent.parent / ".env"
+    if _ENV_PATH.exists():
+        load_dotenv(_ENV_PATH)
+except ImportError:
+    pass
 
 try:
     from google import genai
@@ -54,21 +63,31 @@ except ImportError:
 log = logging.getLogger("clarity.gemini")
 
 # ── Config from env / config.py ───────────────────────────────────────────────
-API_KEY        = os.getenv("GEMINI_API_KEY", "")
-# Use validated model names — gemini-2.0-flash is confirmed available on free tier
-PRIMARY_MODEL  = os.getenv("GEMINI_PRIMARY_MODEL",  "gemini-2.0-flash")
-FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-1.5-flash-8b")
+_raw_key       = os.getenv("GEMINI_API_KEY", "").strip()
+API_KEY        = "" if _raw_key in ("", "your_gemini_api_key_here") else _raw_key
+PRIMARY_MODEL  = os.getenv("GEMINI_PRIMARY_MODEL",  "gemini-2.5-flash")
+FALLBACK_MODEL = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-2.5-flash-lite")
 
 # Cache location next to this file's package root
-_PKG_ROOT   = Path(__file__).resolve().parent.parent.parent   # → files/files/
+_PKG_ROOT   = Path(__file__).resolve().parent.parent.parent   # → files/
 CACHE_DB    = _PKG_ROOT / "db" / "gemini_cache.sqlite3"
 MEM_CACHE_MAX_SIZE  = 256   # LRU entries kept in RAM
 CACHE_TTL_SECONDS   = 3600  # 1 hour per entry
 
-# Rate-limit backoff parameters
-MAX_RETRIES      = 3
-BASE_BACKOFF_SEC = 2.0
-MAX_BACKOFF_SEC  = 32.0
+# Rate-limit & timeout parameters (bounded so FastAPI requests never hang)
+MAX_RETRIES      = 2
+BASE_BACKOFF_SEC = 1.0
+MAX_BACKOFF_SEC  = 4.0
+REQUEST_TIMEOUT_MS = 10000
+_quota_cooldown_until = 0.0
+
+
+def _scrub_secrets(msg: str) -> str:
+    """Ensure API keys are never exposed in logs or error payloads."""
+    cleaned = re.sub(r"AIza[0-9A-Za-z\-_]{20,}", "[REDACTED_KEY]", str(msg))
+    if API_KEY:
+        cleaned = cleaned.replace(API_KEY, "[REDACTED_KEY]")
+    return cleaned
 
 # ── Singleton Gemini client init ───────────────────────────────────────────────
 _client_lock = threading.Lock()
@@ -95,7 +114,10 @@ def _ensure_client() -> bool:
 
         try:
             if _SDK_NEW:
-                _client = genai.Client(api_key=API_KEY)
+                _client = genai.Client(
+                    api_key=API_KEY,
+                    http_options=genai_types.HttpOptions(timeout=REQUEST_TIMEOUT_MS),
+                )
                 _primary  = PRIMARY_MODEL
                 _fallback = FALLBACK_MODEL
             else:
@@ -105,7 +127,7 @@ def _ensure_client() -> bool:
             log.info("[GeminiClient] Ready — primary=%s fallback=%s sdk_new=%s",
                      PRIMARY_MODEL, FALLBACK_MODEL, _SDK_NEW)
         except Exception as e:
-            log.error("[GeminiClient] Init failed: %s", e)
+            log.error("[GeminiClient] Init failed: %s", _scrub_secrets(str(e)))
             _client = _primary = _fallback = None
 
         _initialized = True
@@ -345,9 +367,15 @@ def _call_gemini(
     call_type: str = "generic",
 ) -> dict:
     """
-    Internal: call Gemini with exponential backoff and model fallback.
-    Returns a uniform envelope dict.
+    Internal: call Gemini with bounded exponential backoff, quota cooldown,
+    and automatic fallback model. Returns a uniform envelope dict.
     """
+    global _quota_cooldown_until
+
+    if time.time() < _quota_cooldown_until:
+        return {"status": "unavailable", "data": None, "cached": False,
+                "model_used": None, "error": "Gemini quota cooldown active — using local fallback"}
+
     if not _ensure_client():
         return {"status": "unavailable", "data": None, "cached": False,
                 "model_used": None, "error": "No Gemini API key configured"}
@@ -364,6 +392,7 @@ def _call_gemini(
         ]
 
     last_error = None
+    saw_rate_limit = False
     _prompt = prompt  # mutable copy for trimming
 
     for model_ref, model_name in models_to_try:
@@ -381,37 +410,42 @@ def _call_gemini(
                         "model_used": model_name, "error": None}
 
             except Exception as e:
+                err_clean = _scrub_secrets(str(e))
                 if _is_rate_limit_error(e):
-                    # HTTP 429 — rate limit
-                    last_error = f"429 ResourceExhausted: {e}"
+                    saw_rate_limit = True
+                    last_error = f"429 ResourceExhausted: {err_clean}"
                     log.warning("[GeminiClient] Rate-limited on %s attempt %d/%d — backing off %.1fs",
                                 model_name, attempt, MAX_RETRIES, backoff)
-                    jitter = random.uniform(0, 0.5) * backoff
-                    time.sleep(min(backoff + jitter, MAX_BACKOFF_SEC))
-                    backoff = min(backoff * 2, MAX_BACKOFF_SEC)
-                    continue   # retry same model first
+                    if attempt < MAX_RETRIES:
+                        jitter = random.uniform(0, 0.35) * backoff
+                        time.sleep(min(backoff + jitter, MAX_BACKOFF_SEC))
+                        backoff = min(backoff * 2, MAX_BACKOFF_SEC)
+                    continue
 
                 elif _is_invalid_arg_error(e):
-                    # HTTP 400 — trim and retry once
-                    last_error = f"400 InvalidArgument: {e}"
+                    last_error = f"400 InvalidArgument: {err_clean}"
                     log.warning("[GeminiClient] Bad request on %s — trimming prompt", model_name)
-                    _prompt = _prompt[:3000]   # hard-trim to 3k chars and retry
+                    _prompt = _prompt[:3000]
                     continue
 
                 elif _is_server_error(e):
-                    last_error = f"5xx Server error: {e}"
+                    last_error = f"5xx Server error: {err_clean}"
                     log.warning("[GeminiClient] Transient server error on %s attempt %d: %s",
-                                model_name, attempt, e)
-                    time.sleep(min(backoff, MAX_BACKOFF_SEC))
-                    backoff *= 2
+                                model_name, attempt, err_clean)
+                    if attempt < MAX_RETRIES:
+                        time.sleep(min(backoff, MAX_BACKOFF_SEC))
+                        backoff = min(backoff * 2, MAX_BACKOFF_SEC)
                     continue
 
                 else:
-                    last_error = str(e)
-                    log.error("[GeminiClient] Unexpected error on %s: %s", model_name, e)
+                    last_error = err_clean
+                    log.error("[GeminiClient] Unexpected error on %s: %s", model_name, err_clean)
                     break  # don't retry on unexpected errors — try fallback model
 
         log.info("[GeminiClient] Exhausted retries on %s — trying fallback if available", model_name)
+
+    if saw_rate_limit:
+        _quota_cooldown_until = time.time() + 60.0
 
     return {"status": "error", "data": None, "cached": False,
             "model_used": None, "error": last_error}
@@ -456,9 +490,11 @@ def generate_intervention_message(
     )
 
     result = _call_gemini(prompt, max_tokens=100, temperature=0.72, call_type="intervention_msg")
-    text = result.get("data") or _fallback_message(technique, mood_state)
-    _cache_store(cache_key, text, result.get("model_used", ""))
-    return text
+    if result.get("status") == "ok" and result.get("data"):
+        text = result["data"]
+        _cache_store(cache_key, text, result.get("model_used") or PRIMARY_MODEL)
+        return text
+    return _fallback_message(technique, mood_state)
 
 
 def generate_content_explanation(content_result: dict) -> str:
@@ -480,8 +516,9 @@ def generate_content_explanation(content_result: dict) -> str:
     if hit:
         return hit["data"] or ""
 
+    local_fallback = f"Flagged for: {', '.join(flags)}." if flags else "Elevated emotional stress patterns detected."
     if not _ensure_client():
-        return f"Flagged for: {', '.join(flags)}." if flags else ""
+        return local_fallback
 
     prompt = (
         "ROLE: Chill Gen Z digital wellness explainer. Under 35 words. No lectures.\n"
@@ -490,10 +527,11 @@ def generate_content_explanation(content_result: dict) -> str:
     )
 
     result = _call_gemini(prompt, max_tokens=60, temperature=0.55, call_type="content_explanation")
-    text = result.get("data") or ""
-    if text:
-        _cache_store(cache_key, text, result.get("model_used", ""))
-    return text
+    if result.get("status") == "ok" and result.get("data"):
+        text = result["data"]
+        _cache_store(cache_key, text, result.get("model_used") or PRIMARY_MODEL)
+        return text
+    return local_fallback
 
 
 def generate_weekly_summary(weekly_data: dict) -> str:
@@ -518,8 +556,9 @@ def generate_weekly_summary(weekly_data: dict) -> str:
     if hit:
         return hit["data"] or f"Avg mood this week: {avg:+.2f}."
 
+    local_fallback = f"Average mood this week: {avg:+.2f}. Best: {best:+.2f}, Worst: {worst:+.2f}."
     if not _ensure_client():
-        return f"Average mood this week: {avg:+.2f}. Best: {best:+.2f}, Worst: {worst:+.2f}."
+        return local_fallback
 
     prompt = (
         "ROLE: Gen Z wellness coach. 3-4 warm sentences. Actionable. No fluff.\n"
@@ -529,9 +568,11 @@ def generate_weekly_summary(weekly_data: dict) -> str:
     )
 
     result = _call_gemini(prompt, max_tokens=150, temperature=0.68, call_type="weekly_summary")
-    text = result.get("data") or f"Average mood this week: {avg:+.2f}."
-    _cache_store(cache_key, text, result.get("model_used", ""))
-    return text
+    if result.get("status") == "ok" and result.get("data"):
+        text = result["data"]
+        _cache_store(cache_key, text, result.get("model_used") or PRIMARY_MODEL)
+        return text
+    return local_fallback
 
 
 # ── Health & Diagnostics ───────────────────────────────────────────────────────

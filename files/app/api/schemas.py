@@ -26,3 +26,18 @@ class MoodIngestionRequest(BaseModel):
 
 class MonitoringStartRequest(BaseModel):
     interval_sec: Optional[int] = 8
+
+
+class EngineVersionRequest(BaseModel):
+    version: str
+
+
+class BreakTimerConfigRequest(BaseModel):
+    user_name: Optional[str] = "Ashar"
+    limit_minutes: Optional[float] = 30.0
+    goal_label: Optional[str] = "Social Media"
+    reset_elapsed: Optional[bool] = False
+
+
+class BreakTimerSnoozeRequest(BaseModel):
+    extra_minutes: Optional[float] = 5.0
