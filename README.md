@@ -218,6 +218,38 @@ cd files
 
 ---
 
+## Project Evaluation & How to Evaluate
+
+Regain Clarity is evaluated across four layers: **Backend API & Integration**, **NLP Harm & Sentiment**, **OCR & Screen Deduplication**, and **RAG CBT Retrieval**.
+
+### 1. Automated Backend Test Suite
+Run the local integration suite against the FastAPI app:
+```powershell
+cd files
+.\.venv\Scripts\python.exe -u tests\test_clarity_backend.py
+```
+This verifies health endpoints, NLP engine switching (`v1_vader`, `v2_transformer`, `v3_deep`), content analysis, algorithm evaluation scoring, mood tracking, and CBT retrieval.
+
+### 2. How to Evaluate Each Component
+- **NLP Pipeline (`ContentAnalyzer`)**: Test with known doomscrolling, rage-bait, misinformation, and calm/positive text samples via `POST /api/analyze` or the **Content Check** tab. Compare latency and classification accuracy across `v1_vader` (sub-5ms), `v2_transformer`, and `v3_deep`.
+- **Algorithm Health Score (0–100)**: Feed a sequence of 5–10 mixed or high-arousal posts and verify that the rolling **Algorithm Health Score** drops, the **Algorithm Profile** updates, and the **Stop Consuming** verdict triggers when harmful loops accumulate.
+- **Screen OCR (`ScreenMonitor`)**: Run **Scan Screen Once** on a browser feed and verify that navigation chrome (`like`, `comment`, `share`, URLs) is stripped and identical frames are deduplicated via SHA-256 hashing.
+- **CV Emotion Detection (`EmotionDetector`)**: Verify webcam sampling under normal and low-light conditions, and confirm graceful fallback to demo mode (`camera_available: false`) when no webcam is connected.
+- **CI Workflow**: Every push and pull request to `main` runs `.github/workflows/ci.yml` to verify Python syntax/imports and execute the backend test suite.
+
+---
+
+## Limitations & Failure Modes
+
+1. **OCR Noise & Layout Sensitivity**: Small fonts, overlapping popups, dark-mode low-contrast text, or video-only feeds (e.g., Reels/TikTok without captions) can reduce OCR extraction accuracy.
+2. **Sarcasm, Context & Non-English Text**: `v1_vader` and English-trained transformer models (`distilbert-base-uncased-finetuned-sst-2-english`, `toxic-bert`) may misclassify heavy sarcasm, slang, or non-English posts.
+3. **Offline / First-Run Model Downloads**: `v2_transformer`, `v3_deep`, and `sentence-transformers/all-MiniLM-L6-v2` require downloading Hugging Face weights on first run. If offline without cached weights, the system falls back to `v1_vader` lexicon scoring.
+4. **Webcam & Lighting Constraints**: Facial emotion detection (`DeepFace`) can degrade in poor lighting, extreme head angles, or heavy reflections, and requires user camera permission.
+5. **Gemini Coach Rate Limits & API Key**: The optional Gemini coach (`gemini-2.5-flash`) depends on a valid `GEMINI_API_KEY` in `.env` and network access; HTTP 429 rate limits or offline states fall back to deterministic local CBT responses.
+6. **Desktop OS Dependencies**: `windows-ocr` (`Windows.Media.Ocr`) and `winotify` desktop toast notifications are Windows-specific; Linux/macOS environments rely on `tesseract`/`rapidocr` and in-app modal alerts.
+
+---
+
 ## Security & Privacy Notes
 - `.env`, SQLite caches (`*.sqlite3`), and local virtual environments are excluded via `.gitignore` and must never be pushed to GitHub.
 - Screen OCR and webcam frames stay local in memory and are never uploaded or saved to disk.
