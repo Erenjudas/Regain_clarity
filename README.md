@@ -214,7 +214,56 @@ Interactive OpenAPI documentation at `http://localhost:8000/docs` covering all a
 ```bash
 cd files
 .venv\Scripts\python.exe -u tests\test_clarity_backend.py
+.venv\Scripts\python.exe -u tests\test_evaluation.py
 ```
+
+---
+
+## Project File Structure & Explanation
+
+```text
+Regain_clarity/
+├── docs/
+│   └── screenshots/              # UI, evaluation, and API screenshots
+├── files/
+│   ├── app/
+│   │   ├── cv/                   # DeepFace + smile calibration (EmotionDetector)
+│   │   ├── data/                 # CBT & digital-wellness protocols (cbt_techniques.txt)
+│   │   ├── llm/                  # Gemini 2.5 client + L1/L2 caching
+│   │   ├── nlp/                  # Multi-version NLP pipeline (ContentAnalyzer v1/v2/v3)
+│   │   ├── ocr/                  # Consent-first local OCR (ScreenMonitor)
+│   │   └── rag/                  # ChromaDB + MiniLM CBT retriever
+│   ├── extension/                # Chrome/Edge browser extension (manifest, popup, content scripts)
+│   ├── frontend/                 # Web dashboard (index.html, styles.css, app.js, streamlit_app.py)
+│   ├── tests/
+│   │   ├── test_clarity_backend.py  # 5-scenario backend integration & resilience suite
+│   │   └── test_evaluation.py       # Labeled NLP harm-detection & edge-case evaluation suite
+│   ├── config.py                 # Environment & model configuration
+│   ├── main.py                   # FastAPI application entrypoint
+│   └── start.bat                 # Windows one-click launcher
+├── PROJECT_GUIDE.md              # Detailed module-by-module reference
+└── README.md                     # Project overview, setup, evaluation, and limitations
+```
+
+---
+
+## Screenshots
+
+| Overview (Cream Theme) | Live Monitoring & Engines |
+|---|---|
+| ![Overview Cream](docs/screenshots/overview-cream.png) | ![Live Monitoring](docs/screenshots/live-monitoring-engines.png) |
+
+| Content Check (Doomscrolling) | Algorithm Evaluation |
+|---|---|
+| ![Content Check Doom](docs/screenshots/content-check-doom.png) | ![Algorithm Evaluation](docs/screenshots/algorithm-evaluation.png) |
+
+| Mood Insights | Therapy Mode (CBT RAG) |
+|---|---|
+| ![Mood Insights](docs/screenshots/mood-insights.png) | ![Therapy Mode](docs/screenshots/therapy-mode.png) |
+
+| Break Timer Popup | Swagger API Docs |
+|---|---|
+| ![Break Timer](docs/screenshots/break-timer-popup.png) | ![Swagger Docs](docs/screenshots/swagger-api-docs.png) |
 
 ---
 
