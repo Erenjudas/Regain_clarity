@@ -24,10 +24,22 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-import mss
+try:
+    import mss
+except ImportError:
+    mss = None
+
 import numpy as np
-import pytesseract
-from PIL import Image
+
+try:
+    import pytesseract
+except ImportError:
+    pytesseract = None
+
+try:
+    from PIL import Image
+except ImportError:
+    Image = None
 
 from app.nlp.content_analyzer import content_analyzer
 

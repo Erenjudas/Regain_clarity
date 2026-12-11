@@ -9,11 +9,19 @@ Real-time facial emotion detection using DeepFace across selectable CV backends:
 
 from __future__ import annotations
 
-import cv2
+try:
+    import cv2
+except ImportError:
+    cv2 = None
+
 import numpy as np
 import threading
 import time
-from deepface import DeepFace
+
+try:
+    from deepface import DeepFace
+except ImportError:
+    DeepFace = None
 from config import EMOTION_CV_BACKEND, DEVICE
 
 

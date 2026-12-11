@@ -1,15 +1,10 @@
 {
   "version": 2,
-  "builds": [
+  "installCommand": "cp requirements-vercel.txt requirements.txt",
+  "rewrites": [
     {
-      "src": "main.py",
-      "use": "@vercel/python"
-    }
-  ],
-  "routes": [
-    {
-      "src": "/(.*)",
-      "dest": "main.py"
+      "source": "/(.*)",
+      "destination": "/main.py"
     }
   ]
 }

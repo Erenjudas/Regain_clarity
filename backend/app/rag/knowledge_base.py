@@ -5,33 +5,72 @@ Uses sentence-transformers/all-MiniLM-L6-v2 — tiny (80 MB), runs fine on GPU.
 """
 
 import hashlib
-import chromadb
-from chromadb.utils import embedding_functions
 from pathlib import Path
 from config import DB_DIR, DATA_DIR, EMBEDDING_MODEL, CHROMA_COLLECTION_CBT, RAG_TOP_K, DEVICE
 
-# ── Embedding function (auto-selects CUDA or CPU via config.DEVICE) ──────────
-_ef = embedding_functions.SentenceTransformerEmbeddingFunction(
-    model_name=EMBEDDING_MODEL,
-    device=DEVICE,
-)
+try:
+    import chromadb
+    from chromadb.utils import embedding_functions
 
-# ── ChromaDB client (persistent — survives restarts) ──────────────────────────
-_client = chromadb.PersistentClient(path=str(DB_DIR))
+    # ── Embedding function (auto-selects CUDA or CPU via config.DEVICE) ──────────
+    _ef = embedding_functions.SentenceTransformerEmbeddingFunction(
+        model_name=EMBEDDING_MODEL,
+        device=DEVICE,
+    )
+
+    # ── ChromaDB client (persistent — survives restarts) ──────────────────────────
+    _client = chromadb.PersistentClient(path=str(DB_DIR))
+    _CHROMA_AVAILABLE = True
+except ImportError:
+    chromadb = None
+    embedding_functions = None
+    _ef = None
+    _client = None
+    _CHROMA_AVAILABLE = False
+
+
+class _InMemoryCollection:
+    """Lightweight in-memory fallback when ChromaDB is not installed (e.g. Vercel)."""
+
+    def __init__(self, name: str):
+        self.name = name
+        self._docs: dict[str, str] = {}
+
+    def count(self) -> int:
+        return len(self._docs)
+
+    def upsert(self, documents: list[str], ids: list[str]):
+        for doc_id, doc in zip(ids, documents):
+            self._docs[doc_id] = doc
+
+    def query(self, query_texts: list[str], n_results: int = 3):
+        if not self._docs or not query_texts:
+            return {"documents": [[]]}
+        q_words = set(query_texts[0].lower().split())
+        scored = []
+        for doc in self._docs.values():
+            d_words = set(doc.lower().split())
+            overlap = len(q_words & d_words)
+            scored.append((overlap, doc))
+        scored.sort(key=lambda x: x[0], reverse=True)
+        return {"documents": [[doc for _, doc in scored[:n_results]]]}
 
 
 class KnowledgeBase:
     """
-    Generic RAG wrapper around a ChromaDB collection.
+    Generic RAG wrapper around a ChromaDB collection (with in-memory fallback).
     """
 
     def __init__(self, collection_name: str):
         self.collection_name = collection_name
-        self.collection = _client.get_or_create_collection(
-            name=collection_name,
-            embedding_function=_ef,
-            metadata={"hnsw:space": "cosine"},
-        )
+        if _CHROMA_AVAILABLE and _client is not None:
+            self.collection = _client.get_or_create_collection(
+                name=collection_name,
+                embedding_function=_ef,
+                metadata={"hnsw:space": "cosine"},
+            )
+        else:
+            self.collection = _InMemoryCollection(collection_name)
 
     def load_text_file(self, filepath: Path, chunk_size: int = 1500):
         """
