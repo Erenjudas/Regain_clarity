@@ -298,3 +298,14 @@ Open **`http://localhost:3000`** in your browser (API docs at `http://localhost:
 cd files
 .\.venv\Scripts\python.exe tests\test_clarity_backend.py
 ```
+
+
+---
+
+## Folder Reorganization & Floating Screen-Sharing Bar
+
+- **Folder Layout**: All backend code (`app/`, `db/`, `tests/`, `main.py`, `config.py`, `requirements.txt`, `vercel.json`) now lives in `backend/`. All frontend assets (`index.html`, `styles.css`, `app.js`, `vercel.json`) and the browser extension (`extension/`) now live in `frontend/`.
+- **Floating Screen-Sharing Bar (`frontend/extension/floating-bar.js`)**:
+  - Uses Shadow DOM (`#regain-clarity-floating-bar-host`) to isolate styles from host pages.
+  - Provides `startSharing()`, `stopSharing()`, drag-and-drop positioning, and a minimized corner pill (`#rc-mini-pill`).
+  - Registered in `frontend/extension/manifest.json` under `content_scripts`.

@@ -302,3 +302,56 @@ This verifies health endpoints, NLP engine switching (`v1_vader`, `v2_transforme
 ## Security & Privacy Notes
 - `.env`, SQLite caches (`*.sqlite3`), and local virtual environments are excluded via `.gitignore` and must never be pushed to GitHub.
 - Screen OCR and webcam frames stay local in memory and are never uploaded or saved to disk.
+
+
+---
+
+## Repository Structure & Vercel Deployment
+
+The project is organized into two standalone folders for independent deployment:
+
+```text
+Regain_clarity/
+├── frontend/                 # Static web dashboard + browser extension
+│   ├── index.html
+│   ├── styles.css
+│   ├── app.js
+│   ├── vercel.json           # Vercel static deployment config
+│   └── extension/            # Chrome/Edge MV3 browser extension
+│       ├── manifest.json
+│       ├── content.js
+│       ├── floating-bar.js   # Google Meet-style floating screen-sharing bar
+│       ├── background.js
+│       └── popup.*
+└── backend/                  # FastAPI + NLP/CV/RAG backend
+    ├── main.py
+    ├── config.py
+    ├── requirements.txt
+    ├── vercel.json           # Vercel Python deployment config
+    ├── app/
+    ├── db/
+    └── tests/
+```
+
+### Deploying to Vercel (Frontend First, Then Backend)
+
+1. **Deploy Frontend**:
+   - In Vercel, import the repository and set the **Root Directory** to `frontend`.
+   - Framework Preset: **Other** (static).
+   - Deploy.
+2. **Deploy Backend**:
+   - Create a second Vercel project from the same repository and set the **Root Directory** to `backend`.
+   - Set any required environment variables (e.g., `GEMINI_API_KEY`) in Vercel Project Settings.
+   - Deploy.
+
+---
+
+## Floating Screen-Sharing Control Bar (Browser Extension)
+
+`frontend/extension/floating-bar.js` injects a compact, draggable, Google Meet-style floating toolbar (`z-index: 999999`) into web pages using Shadow DOM, styled with the Regain Clarity design system (`#F5F3EA` Warm Cream, `#FAF6ED` Soft Ivory, `#0B1325` Indigo, `#A9CDBE` Celadon):
+
+- **Drag Handle**: Move the toolbar anywhere on the page.
+- **Live Status Indicator**: Shows `"Ready to Share"` when idle or a pulsing red dot + `"Sharing Screen"` when active.
+- **Start Sharing**: Calls `navigator.mediaDevices.getDisplayMedia({ video: true, audio: true })` and switches to active mode.
+- **Stop Sharing**: Stops all active media tracks (`track.stop()`) and resets the UI to idle.
+- **Hide**: Minimizes the bar into an unobtrusive corner pill (`Clarity Share`); click once to restore.
